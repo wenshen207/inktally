@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself blocks this page from sending anything anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>InkTally</title>
+<meta name="description" content="Turn a photo of a handwritten table into Excel. Everything happens on your own device.">
+<style>/*CSS*/</style>
+</head>
+<body>
+<header class="top">
+  <button class="brand" id="home" type="button">InkTally</button>
+  <ol class="steps" id="steps">
+    <li data-step="photo"><button type="button">Photo</button></li>
+    <li data-step="lines"><button type="button">Lines</button></li>
+    <li data-step="marks"><button type="button">Marks</button></li>
+    <li data-step="table"><button type="button">Table</button></li>
+  </ol>
+</header>
+
+<main>
+  <section id="photo" class="view">
+    <div id="start" class="start">
+      <div class="pitch">
+        <h1>Turn a handwritten table into Excel</h1>
+        <p class="lead">InkTally gathers the marks that look alike. You say what each pile means, and every matching box is filled in.</p>
+        <div class="drop" id="drop">
+          <label class="btn" for="file">Choose a photo or scan</label>
+          <input type="file" id="file" accept="image/*,application/pdf">
+          <span class="dropnote">or drop it here</span>
+        </div>
+        <p><button type="button" class="link" id="sample">Try it with a sample sheet</button></p>
+        <p class="private">Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.</p>
+      </div>
+      <div class="demo" aria-hidden="true">
+        <div class="stack" style="--depth:5"><div class="demo-marks" id="demoMarks"></div></div>
+        <div class="demo-answer"><span class="demo-key">Present</span><span>540 boxes filled in</span></div>
+      </div>
+    </div>
+    <div id="corners" hidden>
+      <div class="bar">
+        <h2>Put the four dots on the corners of the table</h2>
+        <div class="actions">
+          <button type="button" class="btn quiet" id="rotate">Turn the photo</button>
+          <button type="button" class="btn quiet" id="another">Use a different photo</button>
+          <button type="button" class="btn" id="cornersOk">Find the lines</button>
+        </div>
+      </div>
+      <p class="note" id="cornerNote"></p>
+      <div class="pages" id="pages" hidden></div>
+      <div class="stage" id="photoStage"><canvas id="photoCanvas"></canvas>
+        <svg id="photoSvg" preserveAspectRatio="none"></svg></div>
+    </div>
+  </section>
+
+  <section id="lines" class="view" hidden>
+    <div class="bar">
+      <h2 id="gridCount"></h2>
+      <div class="actions"><button type="button" class="btn" id="linesOk">Read the marks</button></div>
+    </div>
+    <div class="tools">
+      <fieldset><legend>Fix the lines</legend>
+        <div class="seg" id="lineTool">
+          <label><input type="radio" name="lt" value="off" checked><span>Look only</span></label>
+          <label><input type="radio" name="lt" value="remove"><span>Remove a line</span></label>
+          <label><input type="radio" name="lt" value="row"><span>Add across</span></label>
+          <label><input type="radio" name="lt" value="col"><span>Add down</span></label>
+        </div>
+      </fieldset>
+      <fieldset><legend>Rows to leave out</legend>
+        <label class="num">Headings at the top <input type="number" id="skipTop" min="0" max="20" value="1"></label>
+        <label class="num">Rows at the bottom <input type="number" id="skipEnd" min="0" max="50" value="0"></label>
+      </fieldset>
+      <fieldset><legend id="kindLegend">What is in each column</legend>
+        <div class="kinds" id="kinds"></div>
+      </fieldset>
+    </div>
+    <p class="note" id="lineNote"></p>
+    <div class="scroll" id="lineScroll"><div class="stage" id="lineStage">
+      <div class="strip" id="strip" role="group" aria-label="Columns"></div>
+      <div class="sheet"><img id="flatImg" alt="Your sheet, flattened"><svg id="lineSvg" preserveAspectRatio="none"></svg></div>
+    </div></div>
+  </section>
+
+  <section id="marks" class="view" hidden>
+    <div class="desk">
+      <div class="pilewrap">
+        <h2 id="pileTitle"></h2>
+        <p class="note" id="pileNote"></p>
+        <div class="stack" id="pileStack"><div class="tiles" id="tiles"></div></div>
+        <button type="button" class="link" id="showAll" hidden></button>
+      </div>
+      <form class="answer" id="answerForm" autocomplete="off">
+        <label for="answer" id="answerLabel">What does this say?</label>
+        <input id="answer" type="text" maxlength="80" enterkeyhint="done" autocapitalize="off" spellcheck="false">
+        <div class="used" id="used"></div>
+        <button class="btn" id="fill"></button>
+        <div class="minor">
+          <button type="button" class="link" id="later">Skip for now</button>
+          <button type="button" class="link" id="smudge"></button>
+          <button type="button" class="link" id="undo">Undo</button>
+        </div>
+        <div class="progress"><div id="meter"><i></i></div><p id="progressText" aria-live="polite"></p></div>
+      </form>
+    </div>
+  </section>
+
+  <section id="table" class="view" hidden>
+    <div class="bar">
+      <h2 id="tableTitle"></h2>
+      <div class="actions">
+        <button type="button" class="btn quiet" id="nextCheck"></button>
+        <button type="button" class="btn quiet" id="saveCsv">Download CSV</button>
+        <button type="button" class="btn" id="saveXlsx">Download Excel</button>
+      </div>
+    </div>
+    <p class="note" id="tableNote"></p>
+    <div class="scroll grid" id="gridScroll"><table id="grid"></table></div>
+    <div class="after">
+      <div id="totals"></div>
+      <div class="next">
+        <h3>Another sheet?</h3>
+        <p>If it is in the same handwriting, InkTally can suggest your answers so far. They are forgotten when you close this page.</p>
+        <button type="button" class="btn quiet" id="nextSame">Next sheet, same handwriting</button>
+        <button type="button" class="btn quiet" id="nextNew">Start fresh</button>
+      </div>
+    </div>
+    <div class="loupe" id="loupe" hidden><div id="loupePic"></div><p id="loupeText"></p></div>
+  </section>
+</main>
+
+<div class="busy" id="busy" hidden role="status"><p id="busyText"></p></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<dialog id="paste">
+  <form method="dialog">
+    <h3 id="pasteTitle"></h3>
+    <p>One per line, from top to bottom. You can copy a column straight from Excel.</p>
+    <textarea id="pasteText" rows="12"></textarea>
+    <div class="actions"><button class="btn quiet" value="cancel">Cancel</button><button class="btn" value="ok">Fill the column</button></div>
+  </form>
+</dialog>
+<script>/*JS*/</script>
+</body>
+</html>

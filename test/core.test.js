@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import jpeg from 'jpeg-js';
+import { toGray, flatten, whiten, rotate90, homography } from '../src/core/image.js';
+import { findTable, findLines, addLine, KNOTS } from '../src/core/grid.js';
+import { crossings, readBox, splitDigits } from '../src/core/cells.js';
+import { cluster } from '../src/core/cluster.js';
+import { Session } from '../src/core/session.js';
+import { workbook, colName, isNumber } from '../src/core/xlsx.js';
+import { report, csv } from '../src/core/report.js';
+import { pagesFromPdf } from '../src/core/pdf.js';
+
+const file = (p) => new URL(p, import.meta.url);
+function read(name, kind, from) {
+  const truth = JSON.parse(readFileSync(file(`../samples/${name}.json`)));
+  const img = jpeg.decode(readFileSync(file(`../samples/${name}.jpg`)), { useTArray: true });
+  const { corners, found } = findTable(toGray(img.data, img.width, img.height));
+  assert.ok(found);
+  const flat = flatten(img.data, img.width, img.height, corners);
+  whiten(flat);
+  const gray = toGray(flat.data, flat.w, flat.h), lines = findLines(gray);
+  assert.deepEqual([lines.rows.length - 1, lines.cols.length - 1], [truth.rows, truth.cols]);
+  const pts = crossings(lines, flat.w, flat.h), boxes = [];
+  for (let r = 1; r < truth.rows; r++) for (let c = from; c < truth.cols; c++) boxes.push({ r, c, kind, ...readBox(gray, pts, r, c, kind) });
+  return { boxes, want: (b) => truth.values[b.r - 1][b.c] };
+}
+
+test('reads the attendance sample from a handful of answers', () => {
+  const { boxes, want } = read('attendance', 'mark', 2);
+  const s = new Session(boxes);
+  let n = 0;
+  for (let p; (p = s.nextPile()); n++) s.label(p, want(p.units[0].box), p.units.filter((u) => want(u.box) !== want(p.units[0].box)));
+  assert.ok(n <= 20, `${n} answers for ${boxes.length} boxes`);
+  assert.equal(boxes.filter((b) => (s.value(b) ?? '') !== want(b)).length, 0);
+});
+
+test('splits numbers into digits', () => {
+  const { boxes, want } = read('stock-count', 'number', 1);
+  assert.equal(boxes.filter((b) => b.units === undefined && b.pieces.length !== want(b).length).length, 0);
+  assert.equal(splitDigits([{ id: 1, x0: 0, x1: 9, y0: 0, y1: 3 }, { id: 2, x0: 1, x1: 8, y0: 5, y1: 20 }, { id: 3, x0: 14, x1: 20, y0: 0, y1: 20 }]).length, 2);
+});
+
+test('strays are asked about again, and undo restores everything', () => {
+  const { boxes } = read('attendance', 'mark', 2);
+  const s = new Session(boxes);
+  const p = s.nextPile(), stray = p.units[0];
+  s.label(p, '/', [stray]);
+  assert.equal(stray.label, null);
+  assert.notEqual(stray.hint, '/');
+  assert.equal(s.value(p.units[1].box), '/');
+  s.undo();
+  assert.ok(s.units.every((u) => u.label === null && u.hint === null));
+  assert.equal(s.nextPile().units.length, p.units.length);
+});
+
+test('answers from one sheet become suggestions on the next', () => {
+  const { boxes, want } = read('attendance', 'mark', 2);
+  const first = new Session(boxes);
+  for (let p; (p = first.nextPile());) first.label(p, want(p.units[0].box));
+  const next = new Session(read('attendance', 'mark', 2).boxes, first.examples());
+  assert.equal(next.nextPile().hint, '/');
+});
+
+test('groups by likeness', () => {
+  const v = (x) => Object.assign(new Float32Array(355), { 0: x });
+  const g = cluster([v(0), v(.1), v(5), v(5.1), v(.05)], .5);
+  assert.deepEqual(g, [0, 0, 1, 1, 0]);
+  assert.deepEqual(cluster([], 1), []);
+});
+
+test('geometry', () => {
+  assert.equal(homography([[0, 0], [0, 0], [1, 1], [0, 1]], [[0, 0], [1, 0], [1, 1], [0, 1]]), null);
+  const r = rotate90(new Uint8ClampedArray([1, 0, 0, 255, 2, 0, 0, 255]), 2, 1);
+  assert.deepEqual([r.w, r.h, r.data[0], r.data[4]], [1, 2, 1, 2]);
+  assert.equal(addLine([], 40, .5)[0].length, KNOTS);
+});
+
+test('Excel helpers', () => {
+  assert.deepEqual([0, 25, 26, 701, 702].map(colName), ['A', 'Z', 'AA', 'ZZ', 'AAA']);
+  assert.deepEqual(['0', '12', '-3.5', '007', '1e5', '', '1234567890123456'].map(isNumber), [true, true, true, false, false, false, false]);
+  const cols = [{ name: 'Name', kind: 'word' }, { name: '1', kind: 'mark' }, { name: '2', kind: 'mark' }, { name: 'Qty', kind: 'number' }];
+  const c = (v, check = false) => ({ v, check });
+  const rows = [[c('A & <B>'), c('*'), c('*'), c('12')], [c('C'), c('off'), c('OFF'), c(null, true)]];
+  const sheets = report(cols, rows);
+  assert.deepEqual(sheets.map((s) => s.name), ['Table', 'Totals', 'Column totals']);
+  assert.equal(sheets[1].rows[1][1].f, 'COUNTIF(Table!B2:C2,"=~*")');
+  assert.equal(sheets[1].rows[2][2].v, 2, 'counting ignores upper and lower case, as Excel does');
+  assert.equal(new DataView(workbook(sheets).buffer).getUint32(0, true), 0x04034b50);
+});
+
+test('CSV cannot smuggle in formulas', () => {
+  const out = csv([{ name: 'a' }, { name: 'b' }], [[{ v: '=1+1' }, { v: '-5' }], [{ v: 'x,"y"' }, { v: null }]]);
+  assert.equal(out, '\ufeffa,b\r\n\'=1+1,-5\r\n"x,""y""",\r\n');
+});
+
+test('finds scanned pages in a PDF', () => {
+  const page = new Uint8Array([0xff, 0xd8, 1, 2, 3]);
+  const text = (s) => new TextEncoder().encode(s);
+  const pdf = [text('1 0 obj <</Filter /DCTDecode /Width 2000 /Height 1500>> stream\n'), page, text('\nendstream endobj 2 0 obj <</Length 3>> stream\nabc\nendstream')];
+  const bytes = new Uint8Array(pdf.flatMap((a) => [...a]));
+  assert.equal(pagesFromPdf(bytes).length, 1);
+  assert.equal(pagesFromPdf(bytes)[0][0], 0xff);
+  assert.equal(pagesFromPdf(text('no pages here')).length, 0);
+});
