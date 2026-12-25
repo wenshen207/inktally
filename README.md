@@ -10,7 +10,9 @@ InkTally gathers the marks that look alike into piles. You say what each pile me
 
 ## Try it
 
-Download [`dist/index.html`](dist/index.html) and double-click it. That one file is the whole tool. There is nothing to install, no account, and it works with the internet off.
+**[Open InkTally](https://wenshen207.github.io/inktally/)** in any modern browser, on a computer or a phone. There is nothing to install and no account.
+
+To keep your own copy, download [`dist/index.html`](dist/index.html) and double-click it. That one file is the whole tool, and it works with the internet off.
 
 Press **Try it with a sample sheet** to see it work before using your own.
 
