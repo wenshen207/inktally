@@ -6,7 +6,7 @@ const b64 = (p) => readFileSync(p).toString('base64');
 const font = (w) => `@font-face{font-family:"Atkinson Hyperlegible";font-weight:${w};font-display:block;src:url(data:font/woff2;base64,${b64(`node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-${w}-normal.woff2`)}) format("woff2")}`;
 const js = await build({
   entryPoints: ['src/app.js'], bundle: true, minify: true, format: 'iife', target: 'es2022', write: false,
-  define: { SAMPLE: JSON.stringify(`data:image/jpeg;base64,${b64('samples/attendance.jpg')}`), DEMO: JSON.stringify(`data:image/png;base64,${b64('samples/demo-marks.png')}`) },
+  define: { SAMPLE: JSON.stringify(`data:image/jpeg;base64,${b64('samples/attendance.jpg')}`), DEMO: JSON.stringify(`data:image/jpeg;base64,${b64('samples/demo-table.jpg')}`), DEMO_LAYOUT: readFileSync('samples/demo-table.json', 'utf8') },
 });
 const css = await build({ entryPoints: ['src/style.css'], minify: true, write: false });
 const html = readFileSync('src/index.html', 'utf8')

@@ -17,8 +17,11 @@ export default {
   'Try it with a sample sheet': 'Cuba dengan helaian contoh',
   'Open saved work': 'Buka kerja yang disimpan',
   'Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.': 'Helaian anda kekal pada peranti ini. Halaman ini tidak boleh menghantar data ke mana-mana, dan boleh digunakan tanpa internet.',
-  'Present': 'Hadir',
-  '540 boxes filled in': '540 petak diisi',
+  'Take a photo': 'Ambil foto',
+  'Marks that look alike go into one pile.': 'Tanda yang serupa dikumpulkan bersama.',
+  'You say once what they mean.': 'Anda beritahu maksudnya sekali sahaja.',
+  'One answer filled in {n} boxes.': 'Satu jawapan mengisi {n} petak.',
+  'Show it again': 'Tunjukkan sekali lagi',
 
   // Photo
   'Put the four dots on the corners of the table': 'Letakkan empat titik pada penjuru jadual',

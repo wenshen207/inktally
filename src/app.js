@@ -10,7 +10,9 @@ import { encodeTemplate, decodeTemplate, isTemplate } from './core/template.js';
 import { FileError } from './core/file.js';
 import { t, many, key, sentences, language, setLanguage, bestLanguage, LANGUAGES } from './lang.js';
 
-/* global SAMPLE, DEMO */
+import { demo } from './demo.js';
+
+/* global SAMPLE, DEMO, DEMO_LAYOUT */
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
@@ -81,6 +83,7 @@ $('lang').addEventListener('change', () => {
   if (cur) drawPhoto();
   if (flat) drawLines();
   drawTemplate();
+  startDemo.words();
   if (step === 'marks') showPile($('tiles').children.length > SHOW, true);
   if (step === 'table') showTable();
   drawBook();
@@ -180,6 +183,7 @@ const learned = () => (session ? [...known, ...session.examples()].slice(-3000) 
 function drawBook() {
   const nav = $('book'), had = nav.contains(document.activeElement);
   $('saveWork').hidden = !sheets.length;
+  $('steps').classList.toggle('idle', !cur);
   nav.hidden = !(sheets.length > 1 || (sheets.length && !cur));
   if (nav.hidden) { nav.replaceChildren(); return; }
   const tab = (s, i) => {
@@ -295,8 +299,8 @@ function followTemplate() {
 
 // ---------- photo ----------
 
-$('demoMarks').style.backgroundImage = `url(${DEMO})`;
-$('file').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f); });
+const startDemo = demo($('demo'), $('demoAgain'), DEMO, DEMO_LAYOUT);
+for (const id of ['file', 'camera']) $(id).addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f); });
 $('sample').addEventListener('click', () => {
   const [head, body] = SAMPLE.split(',');
   const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));

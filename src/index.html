@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The browser itself blocks this page from sending anything anywhere. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#dfeae1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141b17" media="(prefers-color-scheme: dark)">
 <title>InkTally</title>
 <meta name="description" content="Turn a photo of a handwritten table into Excel. Everything happens on your own device.">
 <style>/*CSS*/</style>
@@ -30,7 +33,9 @@
         <h1>Turn a handwritten table into Excel</h1>
         <p class="lead">InkTally gathers the marks that look alike. You say what each pile means, and every matching box is filled in.</p>
         <div class="drop" id="drop">
-          <label class="btn" for="file">Choose photos or scans</label>
+          <label class="btn touch" for="camera">Take a photo</label>
+          <input type="file" id="camera" accept="image/*" capture="environment" class="touch">
+          <label class="btn" for="file" id="choose">Choose photos or scans</label>
           <input type="file" id="file" accept="image/*,application/pdf" multiple>
           <span class="dropnote">or drop them here</span>
         </div>
@@ -40,9 +45,9 @@
         <p class="inuse" id="inUse" hidden><span id="inUseName"></span> <button type="button" class="link" id="dropTemplate">Stop using it</button></p>
         <p class="private">Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.</p>
       </div>
-      <div class="demo" aria-hidden="true">
-        <div class="stack" style="--depth:5"><div class="demo-marks" id="demoMarks"></div></div>
-        <div class="demo-answer"><span class="demo-key">Present</span><span>540 boxes filled in</span></div>
+      <div class="demo">
+        <div id="demo" class="demo-stage" aria-hidden="true"></div>
+        <button type="button" class="link" id="demoAgain">Show it again</button>
       </div>
     </div>
     <div id="corners" hidden>
