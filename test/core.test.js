@@ -11,7 +11,9 @@ import { workbook, colName, isNumber, tabNames } from '../src/core/xlsx.js';
 import { report, combine, csv } from '../src/core/report.js';
 import { pagesFromPdf } from '../src/core/pdf.js';
 import { t, many, setLanguage, bestLanguage, LANGUAGES } from '../src/lang.js';
-import { encode, decode, isProgress, ProgressError } from '../src/core/progress.js';
+import { encode, decode, isProgress } from '../src/core/progress.js';
+import { encodeTemplate, decodeTemplate, isTemplate } from '../src/core/template.js';
+import { FileError } from '../src/core/file.js';
 
 const file = (p) => new URL(p, import.meta.url);
 function read(name, kind, from) {
@@ -107,11 +109,36 @@ test('saved work opens again, and a bad file is refused', async () => {
 
   const warn = console.warn; console.warn = () => {};
   const flipped = file.slice(); flipped[file.length >> 1] ^= 255;
-  for (const bad of [file.slice(0, -20), flipped, new Uint8Array([1, 2, 3]), new Uint8Array()]) await assert.rejects(decode(bad), ProgressError);
-  for (const wrong of [{ kinds: ['word', 'evil'] }, { corners: [[0, 0]] }, { read: { ...first.read, answers: [] } }, { read: { ...first.read, top: 9 } }, { flat: { ...first.flat, w: 31 } }]) await assert.rejects(bytes([{ ...first, ...wrong }]).then(decode), ProgressError);
+  for (const bad of [file.slice(0, -20), flipped, new Uint8Array([1, 2, 3]), new Uint8Array()]) await assert.rejects(decode(bad), FileError);
+  for (const wrong of [{ kinds: ['word', 'evil'] }, { corners: [[0, 0]] }, { read: { ...first.read, answers: [] } }, { read: { ...first.read, top: 9 } }, { flat: { ...first.flat, w: 31 } }]) await assert.rejects(bytes([{ ...first, ...wrong }]).then(decode), FileError);
   console.warn = warn;
   const newer = file.slice(); newer['InkTally progress '.length] = 57;
   await assert.rejects(decode(newer), /newer InkTally/);
+});
+
+test('a template opens again, and a bad one is refused', async () => {
+  const f = Float32Array.from({ length: 355 }, (_, i) => i / 3);
+  const made = { name: '出勤 "A"', kinds: ['count', 'word', 'mark', 'skip'], headings: ['No', 'Name', '1', null], top: 1, end: 2, lists: [{ c: 1, values: ['Ann', '', '陈'] }], known: [{ kind: 'mark', label: 'MC', f }] };
+  const bytes = async (x) => new Uint8Array(await (await encodeTemplate(x)).arrayBuffer());
+  const file = await bytes(made);
+  assert.ok(isTemplate(file) && !isProgress(file));
+  assert.deepEqual(await decodeTemplate(file), made);
+  const warn = console.warn; console.warn = () => {};
+  for (const wrong of [{ kinds: ['evil'] }, { headings: ['x'] }, { lists: [{ c: 2, values: ['a'] }] }, { lists: [{ c: 9, values: [] }] }, { top: -1 }]) await assert.rejects(bytes({ ...made, ...wrong }).then(decodeTemplate), FileError);
+  await assert.rejects(decodeTemplate(file.slice(0, -9)), FileError);
+  await assert.rejects(decode(file), FileError, 'a template is not saved work');
+  console.warn = warn;
+});
+
+test('names filled in on a guess stay in doubt until checked, even after saving', () => {
+  const box = () => ({ r: 0, c: 0, kind: 'word', pieces: [], box: null, ink: null });
+  const a = new Session([box(), box()]);
+  a.boxes.forEach((b) => { b.typed = 'Ann'; b.guess = true; });
+  a.boxes[1].ok = true;
+  assert.deepEqual([...a.doubts()], [a.boxes[0]]);
+  const b = new Session([box(), box()]);
+  b.restore(JSON.parse(JSON.stringify(a.answers())));
+  assert.deepEqual([...b.doubts()], [b.boxes[0]]);
 });
 
 test('groups by likeness', () => {
@@ -170,7 +197,7 @@ test('several sheets share one file, with totals across them', () => {
 
 test('every phrase on the screens is translated', () => {
   const src = (p) => readFileSync(file(`../src/${p}`), 'utf8'), quoted = "'((?:[^'\\\\]|\\\\.)*)'", used = new Set();
-  for (const code of ['app.js', 'core/report.js', 'core/progress.js'].map(src)) {
+  for (const code of ['app.js', 'core/report.js', 'core/file.js'].map(src)) {
     for (const [, k] of code.matchAll(new RegExp(`\\b(?:t|key)\\(${quoted}`, 'g'))) used.add(k);
     for (const [, , k] of code.matchAll(new RegExp(`\\bmany\\([^,]+, ${quoted}, ${quoted}`, 'g'))) used.add(k);
   }

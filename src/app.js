@@ -5,7 +5,9 @@ import { Session } from './core/session.js';
 import { workbook, tabNames } from './core/xlsx.js';
 import { report, combine, csv } from './core/report.js';
 import { pagesFromPdf } from './core/pdf.js';
-import { encode, decode as decodeProgress, isProgress, ProgressError } from './core/progress.js';
+import { encode, decode as decodeProgress, isProgress } from './core/progress.js';
+import { encodeTemplate, decodeTemplate, isTemplate } from './core/template.js';
+import { FileError } from './core/file.js';
 import { t, many, key, sentences, language, setLanguage, bestLanguage, LANGUAGES } from './lang.js';
 
 /* global SAMPLE, DEMO */
@@ -38,6 +40,7 @@ let cols = [];       // [{ name, kind, c }]
 let session = null;
 let basis = null;    // { lines, top, end } as they were when the boxes were read
 let known = [];
+let template = null; // the one in use: what decodeTemplate gives
 let pile = null;
 let strays = new Set();
 let skipped = [];
@@ -77,6 +80,7 @@ $('lang').addEventListener('change', () => {
   $('toast').hidden = true;
   if (cur) drawPhoto();
   if (flat) drawLines();
+  drawTemplate();
   if (step === 'marks') showPile($('tiles').children.length > SHOW, true);
   if (step === 'table') showTable();
   drawBook();
@@ -201,13 +205,13 @@ $('saveWork').addEventListener('click', () => busy(t('Saving your work'), async 
   for (const s of sheets) s.dirty = false;
   toast(t('Saved to your downloads. The file holds your photos and answers, so look after it like the paper sheets.'));
 }));
-$('saved').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, true); });
+for (const id of ['saved', 'useTemplate']) $(id).addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, true); });
 
 /** Adds the sheets in a saved file after any that are already here. */
 async function openWork(bytes) {
   let work;
   try { work = await decodeProgress(bytes); }
-  catch (e) { if (!(e instanceof ProgressError)) throw e; toast(t(e.message)); return false; }
+  catch (e) { if (!(e instanceof FileError)) throw e; toast(t(e.message)); return false; }
   const names = tabNames([...sheets.map((s) => s.name), ...work.sheets.map((s) => s.name)]).slice(sheets.length);
   const added = [];
   for (const [i, s] of work.sheets.entries()) {
@@ -231,6 +235,62 @@ async function openWork(bytes) {
   await show(open);
   toast(added.length > 1 ? t('{n} sheets opened. Carry on where you left off.', { n: added.length }) : t('Your work is open. Carry on where you left off.'));
   return true;
+}
+
+// ---------- templates: the same form, another month ----------
+
+$('saveTemplate').addEventListener('click', () => {
+  const d = $('makeTemplate'), words = cols.map((col, i) => ({ col, i })).filter(({ col, i }) => col.kind === 'word' && grid.some((row) => row[i].typed));
+  $('templateName').value = template?.name ?? '';
+  $('templateLists').hidden = !words.length;
+  // Names are usually the first column of words. Later ones tend to be remarks, which change every time.
+  $('templateWords').replaceChildren(...words.map(({ col, i }, n) => {
+    const box = el('input', { type: 'checkbox', checked: n === 0, value: i });
+    return el('label', { className: 'tick' }, box, ` ${t('{column}: {n} filled in', { column: col.name, n: grid.filter((row) => row[i].typed).length })}`);
+  }));
+  d.onclose = async () => {
+    const go = d.returnValue === 'ok'; d.returnValue = '';
+    if (!go) return;
+    const n = basis.lines.cols.length - 1, kindOf = new Map(cols.map((c) => [c.c, c]));
+    const made = {
+      name: $('templateName').value.trim() || t('Template'), top: basis.top, end: basis.end,
+      kinds: Array.from({ length: n }, (_, c) => kindOf.get(c)?.kind ?? 'skip'), headings: Array.from({ length: n }, (_, c) => kindOf.get(c)?.name ?? null),
+      lists: [...$('templateWords').querySelectorAll('input:checked')].map((x) => ({ c: cols[+x.value].c, values: trimEnd(grid.map((row) => row[+x.value].typed ?? '')) })),
+      known: $('templateHand').checked ? session.examples(12) : [],
+    };
+    await busy(t('Saving the template'), async () => {
+      const file = await encodeTemplate(made);
+      download(file, file.type, `${made.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim() || 'inktally'}.inktally-template`);
+      template = made; drawTemplate();
+      toast(t('Template saved to your downloads. It is also in use now, for the next sheets you add.'));
+    });
+  };
+  d.showModal();
+});
+$('noTemplate').addEventListener('click', () => $('makeTemplate').close());
+const trimEnd = (a) => a.slice(0, a.findLastIndex((v) => v) + 1);
+
+async function openTemplate(bytes) {
+  try { template = await decodeTemplate(bytes); }
+  catch (e) { if (!(e instanceof FileError)) throw e; toast(t(e.message)); return; }
+  drawTemplate();
+  toast(t('Template "{name}" is ready. Now add the sheet.', { name: template.name }));
+  if (step === 'lines' && !session) { cur.set = null; followTemplate(); drawLines(); }
+}
+
+function drawTemplate() {
+  $('inUse').hidden = !template;
+  if (template) $('inUseName').textContent = t('Using the template "{name}"', { name: template.name });
+}
+$('dropTemplate').addEventListener('click', () => { template = null; drawTemplate(); });
+
+/** Sets up the columns from the template, once, as soon as the sheet has the same number of them. */
+function followTemplate() {
+  if (!template || cur.set === template || template.kinds.length !== kinds.length) return;
+  cur.set = template;
+  kinds = [...template.kinds];
+  $('skipTop').value = template.top; $('skipEnd').value = template.end;
+  known = [...new Set([...template.known, ...known])];
 }
 
 // ---------- photo ----------
@@ -262,7 +322,8 @@ function openFiles(files, saved = false) {
     for (const file of files) {
       const bytes = await file.arrayBuffer();
       if (isProgress(new Uint8Array(bytes))) await openWork(new Uint8Array(bytes));
-      else if (saved) toast(t('This is not work saved by InkTally. Those files end in .inktally.'));
+      else if (isTemplate(new Uint8Array(bytes))) await openTemplate(new Uint8Array(bytes));
+      else if (saved) toast(t('This file was not made by InkTally. Its files end in .inktally or .inktally-template.'));
       else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
         const pages = pagesFromPdf(new Uint8Array(bytes));
         if (!pages.length) empty++;
@@ -411,6 +472,8 @@ $('cornersOk').addEventListener('click', () => {
     kinds = guessKinds();
     picked = new Set();
     $('skipTop').value = 1; $('skipEnd').value = 0;
+    cur.set = null;
+    followTemplate();
     $('flatImg').src = flat.url;
     drawLines();
     go('lines');
@@ -437,6 +500,12 @@ function drawLines() {
   $('lineNote').textContent = nr && nc
     ? t('Check that each blue line sits on a ruled line. Then check the coloured strip: tap a column, or drag across several, and choose what is in them.')
     : t('Add the lines yourself with "Add across" and "Add down", or go back and move the corners.');
+  $('templateNote').hidden = !template || !!session || !nc;
+  if (template) {
+    const at = { name: template.name, n: template.kinds.length, here: nc };
+    $('templateNote').textContent = cur.set === template && template.kinds.length === nc ? t('The columns are set up from the template "{name}".', at)
+      : t('The template "{name}" has {n} columns, but {here} were found here. Add or remove lines until they match, and it will be used.', at);
+  }
   $('linesOk').disabled = !(nr && nc);
   $('lineStage').style.width = nc > 14 ? `max(100%, ${nc * 38}px)` : 'min(100%, 1000px)';
   const s = $('lineSvg');
@@ -468,7 +537,7 @@ function drawLines() {
   }
   drawStrip();
 }
-function changedLines() { picked = new Set(); drawLines(); }
+function changedLines() { picked = new Set(); if (!session) followTemplate(); drawLines(); }
 
 $('lineSvg').addEventListener('click', (e) => {
   const tool = document.querySelector('[name=lt]:checked').value;
@@ -551,7 +620,8 @@ function cutBoxes(flat, { lines, top, end }, heads) {
 $('linesOk').addEventListener('click', () => {
   if (!kinds.some((k) => k !== 'skip')) { toast(t('Every column is set to "Leave out". Choose at least one to keep.')); return; }
   busy(t('Reading the marks'), () => {
-    const before = session ? { ex: session.examples(), typed: new Map(boxes.filter((b) => b.typed !== null).map((b) => [`${b.r},${b.c}`, b.typed])), names: new Map(cols.map((c) => [c.c, c.name])) } : null;
+    const before = session ? { ex: session.examples(), typed: new Map(boxes.filter((b) => b.typed !== null).map((b) => [`${b.r},${b.c}`, b.typed])), names: new Map(cols.map((c) => [c.c, c.name])), guess: new Set(boxes.filter((b) => b.guess && !b.ok).map((b) => `${b.r},${b.c}`)) } : null;
+    const from = cur.set?.kinds.length === kinds.length ? cur.set : null;
     const nr = lines.rows.length - 1;
     const top = clamp(+$('skipTop').value || 0, 0, nr), end = clamp(+$('skipEnd').value || 0, 0, nr - top);
     if (top + end >= nr) { toast(t('All the rows are left out. Lower the numbers under "Rows to leave out".')); return; }
@@ -560,7 +630,7 @@ $('linesOk').addEventListener('click', () => {
     const main = keep.filter((k) => k.kind === 'mark' || k.kind === 'number').length;
     const heads = keep.map(({ kind, c }) => {
       const name = kind === 'count' ? t('No') : kind === 'word' ? (keep.filter((k) => k.kind === 'word').length === 1 ? t('Name') : t('Words {n}', { n: c + 1 })) : main >= 28 && main <= 31 ? String(++n) : t('Column {n}', { n: ++n });
-      return { kind, c, name: before?.names.get(c) ?? name };
+      return { kind, c, name: before?.names.get(c) ?? (from?.kinds[c] === kind ? from.headings[c] : null) ?? name };
     });
     basis = { lines: structuredClone(lines), top, end };  // the lines may be changed later without reading again
     ({ cols, boxes, grid } = cutBoxes(flat, basis, heads));
@@ -569,8 +639,17 @@ $('linesOk').addEventListener('click', () => {
       if (b.kind === 'word') b.typed = '';
       if (b.kind === 'count') b.typed = String(i + 1);
       const old = before?.typed.get(`${b.r},${b.c}`);
-      if (old !== undefined && b.kind !== 'count') b.typed = old;
+      if (old !== undefined && b.kind !== 'count') { b.typed = old; b.guess = before.guess.has(`${b.r},${b.c}`); }
     }));
+    if (!before) cur.names = null;
+    if (!before) for (const { c, values } of from?.lists ?? []) {
+      const i = cols.findIndex((col) => col.c === c && col.kind === 'word');
+      if (i < 0) continue;
+      // With more or fewer rows than last time, a name may sit beside the wrong marks. Those stay yellow until checked.
+      const guess = values.length !== grid.length;
+      grid.forEach((row, r) => { row[i].typed = values[r] ?? ''; row[i].guess = guess; });
+      cur.names = { n: values.length, rows: grid.length };
+    }
     skipped = []; dirty = true;
     go(session.units.length ? 'marks' : 'table');
   });
@@ -772,7 +851,7 @@ function pasteList(c) {
   const d = $('paste');
   $('pasteTitle').textContent = t('Paste a list into "{column}"', { column: cols[c].name });
   $('pasteText').value = grid.map((r) => r[c].typed ?? '').join('\n').trimEnd();
-  d.onclose = () => { if (d.returnValue === 'ok') fillFrom(0, c, $('pasteText').value); d.returnValue = ''; };
+  d.onclose = () => { if (d.returnValue === 'ok') { cur.names = null; fillFrom(0, c, $('pasteText').value); } d.returnValue = ''; };
   d.showModal();
 }
 
@@ -801,7 +880,9 @@ function summary() {
   $('nextCheck').textContent = t('Check {n} in yellow', { n });
   $('tableNote').textContent = sentences([
     ...(n ? [t('Yellow boxes were skipped, or look more like a different answer. They stay yellow in Excel until you check them.')] : []),
-    ...(cols.some((c) => c.kind === 'word') ? [t('Names and notes are not read for you: type them, or paste a list.')] : []),
+    ...(cur.names ? [cur.names.n === cur.names.rows ? t('The names came from your template. Check each one against the handwriting.')
+      : t('The names came from your template, but it lists {n} and this sheet has {rows} rows. Check each one against the handwriting.', cur.names)]
+      : cols.some((c) => c.kind === 'word') ? [t('Names and notes are not read for you: type them, or paste a list.')] : []),
     t('You can retype any box or heading.'),
   ]);
   const tables = finished(), several = tables.length > 1;
@@ -824,12 +905,15 @@ function summary() {
   );
 }
 
-function save(data, type, ext, name = 'inktally') {
+function download(data, type, name) {
   const url = URL.createObjectURL(new Blob([data], { type }));
-  const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
-  const a = el('a', { href: url, download: `${name}-${day}.${ext}` });
+  const a = el('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function save(data, type, ext, name = 'inktally') {
+  const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
+  download(data, type, `${name}-${day}.${ext}`);
 }
 $('saveXlsx').addEventListener('click', () => busy(t('Making the Excel file'), () => {
   // A sheet left halfway has not had its last check for odd ones out.
