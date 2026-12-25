@@ -31,6 +31,8 @@ The Excel file has the table, plus totals written as live formulas, so they upda
 
 ![The finished table, with each answer under its handwriting](docs/table.png)
 
+**The same form every month.** After finishing a sheet, press **Save as a template**. Next time, open it with **Use a template** and the columns, headings and names are filled in for you. It can suggest your answers too, if the handwriting is the same. A template is a small file you keep; it holds no photo, but it does hold any names you choose to include.
+
 ## Why it is different
 
 - **It does not guess what your codes mean.** There is no trained reading model. It only compares marks on your sheet with each other, so it works for any code, symbol or script.
@@ -75,7 +77,7 @@ There are no runtime libraries. The parts worth knowing:
 | `src/core/features.js` | Describes the shape of a mark |
 | `src/core/cluster.js`, `session.js` | Makes the piles, suggestions and yellow warnings |
 | `src/core/xlsx.js`, `report.js` | Writes the Excel file |
-| `src/core/progress.js` | Saves work to a file and opens it again |
+| `src/core/progress.js`, `template.js`, `file.js` | Saves work and templates to files, and opens them again |
 | `src/app.js` | The screens |
 | `src/lang.js`, `src/lang/` | The words on the screens, in each language |
 

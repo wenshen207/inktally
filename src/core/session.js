@@ -118,7 +118,7 @@ export class Session {
   /** Every answer so far, box by box, as plain data. Undo is not kept. */
   answers() {
     return this.boxes.map((b) => ({
-      typed: b.typed, ok: !!b.ok, value: this.value(b), units: b.units.map((u) => u.label),
+      typed: b.typed, ok: !!b.ok, ...(b.guess && { guess: true }), value: this.value(b), units: b.units.map((u) => u.label),
       ...(b.units.some((u) => u.not) && { not: b.units.map((u) => (u.not ? [...u.not] : null)) }),
     }));
   }
@@ -127,7 +127,7 @@ export class Session {
   restore(answers) {
     answers.forEach((a, i) => {
       const b = this.boxes[i];
-      b.typed = a.typed; b.ok = a.ok;
+      b.typed = a.typed; b.ok = a.ok; b.guess = !!a.guess;
       if (a.units.length !== b.units.length) {
         // A newer InkTally may cut a box up differently. Keep what it said.
         b.typed ??= a.value;
@@ -141,9 +141,9 @@ export class Session {
     for (const u of this.units) if (u.label === null) this.#resuggest(u);
   }
 
-  /** Boxes worth a second look: their mark looks more like a different answer. */
+  /** Boxes worth a second look: their mark looks more like a different answer, or they were filled in on a guess. */
   doubts() {
-    const out = new Set();
+    const out = new Set(this.boxes.filter((b) => b.guess && !b.ok));
     for (const kind of ['mark', 'number']) {
       const us = this.units.filter((u) => u.kind === kind && u.label && u.box.typed === null);
       const step = Math.max(1, us.length / 1500);

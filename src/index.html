@@ -35,7 +35,9 @@
           <span class="dropnote">or drop them here</span>
         </div>
         <p class="ways"><button type="button" class="link" id="sample">Try it with a sample sheet</button>
-          <label class="link" for="saved">Open saved work<input type="file" id="saved"></label></p>
+          <label class="link" for="saved">Open saved work<input type="file" id="saved"></label>
+          <label class="link" for="useTemplate">Use a template<input type="file" id="useTemplate"></label></p>
+        <p class="inuse" id="inUse" hidden><span id="inUseName"></span> <button type="button" class="link" id="dropTemplate">Stop using it</button></p>
         <p class="private">Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.</p>
       </div>
       <div class="demo" aria-hidden="true">
@@ -81,6 +83,7 @@
         <div class="kinds" id="kinds"></div>
       </fieldset>
     </div>
+    <p class="note strong" id="templateNote" hidden></p>
     <p class="note" id="lineNote"></p>
     <div class="scroll" id="lineScroll"><div class="stage" id="lineStage">
       <div class="strip" id="strip" role="group" aria-label="Columns"></div>
@@ -132,6 +135,9 @@
         <button type="button" class="btn quiet" id="nextSame">Add a sheet, same handwriting</button>
         <button type="button" class="btn quiet" id="nextNew">Add a sheet, different handwriting</button>
         <p>Everything is forgotten when you close this page. To carry on another day, press "Save progress" at the top.</p>
+        <h3>Same form next month?</h3>
+        <p>A template remembers the columns, headings and names, so you do not set them up again.</p>
+        <button type="button" class="btn quiet" id="saveTemplate">Save as a template</button>
         <button type="button" class="link" id="removeSheet" hidden>Remove this sheet</button>
         <button type="button" class="link" id="clear"></button>
       </div>
@@ -148,6 +154,16 @@
     <p>One per line, from top to bottom. You can copy a column straight from Excel.</p>
     <textarea id="pasteText" rows="12"></textarea>
     <div class="actions"><button class="btn quiet" value="cancel">Cancel</button><button class="btn" value="ok">Fill the column</button></div>
+  </form>
+</dialog>
+<dialog id="makeTemplate">
+  <form method="dialog">
+    <h3>Save as a template</h3>
+    <label class="field">Name of this form <input id="templateName" type="text" maxlength="60" required autocomplete="off" spellcheck="false"></label>
+    <fieldset id="templateLists"><legend>Keep these lists</legend><div id="templateWords"></div></fieldset>
+    <label class="tick"><input type="checkbox" id="templateHand" checked> <span>Suggest my answers next time, for the same handwriting</span></label>
+    <p>Column kinds, headings and rows to leave out are always kept. No photo is. If you keep names, look after the file.</p>
+    <div class="actions"><button class="btn quiet" value="cancel" formnovalidate type="button" id="noTemplate">Cancel</button><button class="btn" value="ok">Save the template</button></div>
   </form>
 </dialog>
 <script>/*JS*/</script>
