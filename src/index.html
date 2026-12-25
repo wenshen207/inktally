@@ -19,6 +19,7 @@
     <li data-step="table"><button type="button">Table</button></li>
   </ol>
 </header>
+<nav class="book" id="book" aria-label="Sheets in this Excel file" hidden></nav>
 
 <main>
   <section id="photo" class="view">
@@ -27,9 +28,9 @@
         <h1>Turn a handwritten table into Excel</h1>
         <p class="lead">InkTally gathers the marks that look alike. You say what each pile means, and every matching box is filled in.</p>
         <div class="drop" id="drop">
-          <label class="btn" for="file">Choose a photo or scan</label>
-          <input type="file" id="file" accept="image/*,application/pdf">
-          <span class="dropnote">or drop it here</span>
+          <label class="btn" for="file">Choose photos or scans</label>
+          <input type="file" id="file" accept="image/*,application/pdf" multiple>
+          <span class="dropnote">or drop them here</span>
         </div>
         <p><button type="button" class="link" id="sample">Try it with a sample sheet</button></p>
         <p class="private">Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.</p>
@@ -116,15 +117,20 @@
         <button type="button" class="btn" id="saveXlsx">Download Excel</button>
       </div>
     </div>
+    <label class="namerow" id="nameRow" hidden>Sheet name <input id="sheetName" type="text" maxlength="31" autocomplete="off" spellcheck="false"></label>
     <p class="note" id="tableNote"></p>
     <div class="scroll grid" id="gridScroll"><table id="grid"></table></div>
     <div class="after">
       <div id="totals"></div>
       <div class="next">
         <h3>Another sheet?</h3>
-        <p>If it is in the same handwriting, InkTally can suggest your answers so far. They are forgotten when you close this page.</p>
-        <button type="button" class="btn quiet" id="nextSame">Next sheet, same handwriting</button>
-        <button type="button" class="btn quiet" id="nextNew">Start fresh</button>
+        <p>Add as many as you like. They all go into one Excel file, with totals across every sheet. If the handwriting is the same, InkTally can suggest your answers so far.</p>
+        <button type="button" class="btn" id="nextPage" hidden></button>
+        <button type="button" class="btn quiet" id="nextSame">Add a sheet, same handwriting</button>
+        <button type="button" class="btn quiet" id="nextNew">Add a sheet, different handwriting</button>
+        <p>Everything is forgotten when you close this page.</p>
+        <button type="button" class="link" id="removeSheet" hidden>Remove this sheet</button>
+        <button type="button" class="link" id="clear"></button>
       </div>
     </div>
     <div class="loupe" id="loupe" hidden><div id="loupePic"></div><p id="loupeText"></p></div>

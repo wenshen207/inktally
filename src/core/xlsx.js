@@ -50,6 +50,19 @@ export function colName(i) {
 /** Text that Excel can treat as a number. Leading zeros and long codes stay text. */
 export const isNumber = (s) => /^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(s);
 
+/** Makes names Excel accepts for its tabs: no []:*?/\\, at most 31 letters, no two alike. */
+export function tabNames(names, taken = []) {
+  const used = new Set(['history', ...taken.map((n) => n.toLowerCase())]);
+  const cut = (s, n) => { let out = ''; for (const ch of s) { if (out.length + ch.length > n) break; out += ch; } return out; };
+  return names.map((name) => {
+    const base = cut(String(name).replace(/[\u0000-\u001f[\]:*?/\\]/g, ' ').replace(/\s+/g, ' ').replace(/^[' ]+/, ''), 31).replace(/[' ]+$/, '') || 'Sheet';
+    let out = base;
+    for (let n = 2; used.has(out.toLowerCase()); n++) out = `${cut(base, 31 - ` (${n})`.length)} (${n})`;
+    used.add(out.toLowerCase());
+    return out;
+  });
+}
+
 export const STYLE = { plain: 0, head: 1, check: 2, total: 3 };
 
 function sheetXml({ rows, widths, freeze }) {
