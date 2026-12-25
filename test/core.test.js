@@ -7,8 +7,8 @@ import { findTable, findLines, addLine, KNOTS } from '../src/core/grid.js';
 import { crossings, readBox, splitDigits } from '../src/core/cells.js';
 import { cluster } from '../src/core/cluster.js';
 import { Session } from '../src/core/session.js';
-import { workbook, colName, isNumber } from '../src/core/xlsx.js';
-import { report, csv } from '../src/core/report.js';
+import { workbook, colName, isNumber, tabNames } from '../src/core/xlsx.js';
+import { report, combine, csv } from '../src/core/report.js';
 import { pagesFromPdf } from '../src/core/pdf.js';
 
 const file = (p) => new URL(p, import.meta.url);
@@ -87,6 +87,33 @@ test('Excel helpers', () => {
   assert.equal(sheets[1].rows[1][1].f, 'COUNTIF(Table!B2:C2,"=~*")');
   assert.equal(sheets[1].rows[2][2].v, 2, 'counting ignores upper and lower case, as Excel does');
   assert.equal(new DataView(workbook(sheets).buffer).getUint32(0, true), 0x04034b50);
+});
+
+test('Excel tab names are always allowed and never repeat', () => {
+  assert.deepEqual(tabNames(['Site A', 'site a', 'A/B: [1]?', '', "'x'", 'History', 'Totals'], ['Totals']), ['Site A', 'site a (2)', 'A B 1', 'Sheet', 'x', 'History (2)', 'Totals (2)']);
+  const long = tabNames(['x'.repeat(40), 'x'.repeat(40)]);
+  assert.deepEqual(long.map((n) => n.length), [31, 31]);
+  assert.notEqual(long[0], long[1]);
+});
+
+test('several sheets share one file, with totals across them', () => {
+  const c = (v, check = false) => ({ v, check });
+  const a = { name: "Bob's", cols: [{ name: 'Name', kind: 'word' }, { name: '1', kind: 'mark' }, { name: 'Qty', kind: 'number' }], rows: [[c('Ann'), c('/'), c('5')], [c('Ben'), c('MC'), c('7')]] };
+  // Columns in another order, a code in other letters, and one the first sheet never had.
+  const b = { name: 'Site B', cols: [{ name: 'qty', kind: 'number' }, { name: '1', kind: 'mark' }, { name: '2', kind: 'mark' }, { name: 'name', kind: 'word' }], rows: [[c('10'), c('mc'), c('AL'), c('Cat')], [c(null, true), c('/'), c(''), c('Dan')]] };
+  const sheets = combine([a, b]);
+  assert.deepEqual(sheets.map((s) => s.name), ["Bob's", 'Site B', 'Totals', 'Totals by sheet', 'Column totals']);
+  const plain = (s) => s.rows.map((r) => r.map((x) => (typeof x === 'object' ? x.v : x)));
+  assert.deepEqual(plain(sheets[2]), [
+    ['Sheet', 'Name', '/', 'MC', 'AL', 'Empty'],
+    ["Bob's", 'Ann', 1, 0, 0, 0], ["Bob's", 'Ben', 0, 1, 0, 0],
+    ['Site B', 'Cat', 0, 1, 1, 0], ['Site B', 'Dan', 1, 0, 0, 1],
+    ['All', '', 2, 2, 1, 1]]);
+  assert.equal(sheets[2].rows[1][2].f, `COUNTIF('Bob''s'!B2:B2,"=/")`);
+  assert.deepEqual(plain(sheets[3]), [['Sheet', '/', 'MC', 'AL', 'Empty'], ["Bob's", 1, 1, 0, 0], ['Site B', 1, 1, 1, 1], ['All', 2, 2, 1, 1]]);
+  assert.equal(sheets[3].rows[2][1].f, 'SUM(Totals!C4:C5)');
+  assert.deepEqual(plain(sheets[4]), [['Column', "Bob's", 'Site B', 'All'], ['Qty', 12, 10, 22]]);
+  assert.equal(sheets[4].rows[1][2].f, `SUM('Site B'!A2:A3)`);
 });
 
 test('CSV cannot smuggle in formulas', () => {

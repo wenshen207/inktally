@@ -16,12 +16,14 @@ Press **Try it with a sample sheet** to see it work before using your own.
 
 ## How it works
 
-1. **Photo.** Choose a photo or scan. InkTally finds the table and straightens it.
+1. **Photo.** Choose one or more photos or scans. InkTally finds the table and straightens it.
 2. **Lines.** Check the ruled lines, and say what each column holds: marks, numbers, words, or nothing you need.
 3. **Marks.** Answer one pile at a time. Tap any mark that does not belong and it will be asked about again.
 4. **Table.** Each answer sits under a picture of the handwriting. Yellow boxes need a second look. Paste your list of names, then download Excel.
 
 The Excel file has the table, plus totals written as live formulas, so they update if you correct a box.
+
+**Several sheets, one file.** Add more sheets, or open each page of a scanned PDF, and switch between them using the strip at the top. Give each a name, such as the site or the month. The Excel file then has a tab for each sheet, plus totals across all of them.
 
 ![The finished table, with each answer under its handwriting](docs/table.png)
 

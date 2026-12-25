@@ -2,8 +2,8 @@ import { toGray, flatten, whiten, rotate90 } from './core/image.js';
 import { findTable, findLines, addLine, lineAt, KNOTS } from './core/grid.js';
 import { crossings, readBox } from './core/cells.js';
 import { Session } from './core/session.js';
-import { workbook } from './core/xlsx.js';
-import { report, csv } from './core/report.js';
+import { workbook, tabNames } from './core/xlsx.js';
+import { report, combine, csv, OVERALL } from './core/report.js';
 import { pagesFromPdf } from './core/pdf.js';
 
 /* global SAMPLE, DEMO */
@@ -22,6 +22,9 @@ const KINDS = {
 };
 const MAX_SIDE = 3000;
 
+// Everything below describes the sheet being worked on. The others wait in `sheets`.
+let sheets = [];     // every sheet that will go into the Excel file, in order
+let cur = null;      // the one being worked on: { name, item, doc, turns, ...what stash() keeps }
 let photo = null;    // { data, w, h }
 let corners = null;
 let flat = null;     // { w, h, gray, url }
@@ -56,6 +59,7 @@ function go(to) {
   }
   if (to === 'marks') showPile();
   if (to === 'table') showTable();
+  drawBook();
   scrollTo(0, 0);
 }
 $('steps').addEventListener('click', (e) => { const li = e.target.closest('li'); if (!li || !ready(li.dataset.step)) return; if (li.dataset.step === 'marks') skipped = []; go(li.dataset.step); });
@@ -72,61 +76,158 @@ async function busy(text, work) {
   catch (e) { console.error(e); toast('Something went wrong while reading this sheet. Try a clearer or straighter photo.'); }
   finally { $('busy').hidden = true; }
 }
-addEventListener('beforeunload', (e) => { if (dirty) e.preventDefault(); });
-const leave = () => !dirty || confirm('Leave this sheet? What you have filled in will be lost.');
+const anyDirty = () => dirty || sheets.some((s) => s !== cur && s.dirty);
+addEventListener('beforeunload', (e) => { if (anyDirty()) e.preventDefault(); });
+
+// ---------- several sheets ----------
+
+const EMPTY = () => ({ corners: null, flat: null, lines: null, kinds: [], boxes: [], grid: [], cols: [], session: null, doubts: new Set(), dirty: false });
+function use(s) {
+  ({ corners, flat, lines, kinds, boxes, grid, cols, session, doubts, dirty } = s);
+  picked = new Set(); skipped = []; pile = null; strays = new Set();
+}
+
+/** Puts the current sheet aside with all its work, leaving nothing open. */
+function stash() {
+  if (cur) Object.assign(cur, { corners, flat, lines, kinds, boxes, grid, cols, session, doubts, dirty, known, step, skipTop: $('skipTop').value, skipEnd: $('skipEnd').value });
+  cur = photo = null;
+  use(EMPTY());
+}
+
+/** Forgets the current sheet. */
+function discard() {
+  if (flat) URL.revokeObjectURL(flat.url);
+  sheets = sheets.filter((s) => s !== cur);
+  cur = photo = null;
+  use(EMPTY());
+}
+
+async function show(s) {
+  const p = await decode(s.item.blob, s.turns);  // photos are large, so only the open sheet keeps its pixels
+  stash();
+  cur = s; photo = p; known = s.known;
+  use(s);
+  if (flat) {
+    $('skipTop').value = s.skipTop; $('skipEnd').value = s.skipEnd;
+    $('flatImg').src = flat.url;
+    drawLines();
+  }
+  drawPhoto();
+  go(!flat ? 'photo' : !session ? 'lines' : s.step === 'table' || !session.nextPile() ? 'table' : 'marks');
+}
+const openSheet = (s) => s !== cur && busy('Opening the sheet', () => show(s));
+
+/** Back to the start page for one more sheet. A photo whose lines were never looked for is dropped. */
+function addSheet(sameHand) {
+  known = sameHand ? learned() : [];
+  if (cur && !flat) discard(); else stash();
+  $('start').hidden = false; $('corners').hidden = true;
+  go('photo');
+}
+const learned = () => (session ? [...known, ...session.examples()].slice(-3000) : known);
+
+/** The strip of sheets under the header, shown once there is more than one to choose from. */
+function drawBook() {
+  const nav = $('book'), had = nav.contains(document.activeElement);
+  nav.hidden = !(sheets.length > 1 || (sheets.length && !cur));
+  if (nav.hidden) { nav.replaceChildren(); return; }
+  const tab = (s, i) => {
+    const left = s === cur ? 0 : s.session ? s.session.units.filter((u) => u.label === null && u.box.typed === null).length : -1;
+    const b = el('button', { type: 'button', textContent: s.name.trim() || `Sheet ${i + 1}`, onclick: () => openSheet(s) });
+    if (left) b.append(el('small', { textContent: left < 0 ? 'not read yet' : `${left.toLocaleString('en')} left` }));
+    if (s === cur) b.setAttribute('aria-current', 'true');
+    return b;
+  };
+  const add = el('button', { type: 'button', textContent: cur ? '+ Add a sheet' : 'New sheet', onclick: () => { if (cur) addSheet(true); } });
+  if (!cur) add.setAttribute('aria-current', 'true');
+  nav.replaceChildren(...sheets.map(tab), add);
+  if (had) nav.querySelector('[aria-current]')?.focus();
+}
 
 // ---------- photo ----------
 
 $('demoMarks').style.backgroundImage = `url(${DEMO})`;
-$('file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
+$('file').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f); });
 $('sample').addEventListener('click', () => {
   const [head, body] = SAMPLE.split(',');
   const bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-  openFile(new Blob([bytes], { type: /data:(.*?);/.exec(head)[1] }));
+  openFiles([new Blob([bytes], { type: /data:(.*?);/.exec(head)[1] })]);
 });
 addEventListener('dragover', (e) => { e.preventDefault(); $('start').classList.add('over'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('start').classList.remove('over'); });
 addEventListener('drop', (e) => {
   e.preventDefault(); $('start').classList.remove('over');
-  const f = e.dataTransfer?.files[0];
-  if (f && leave()) openFile(f);
+  const f = [...(e.dataTransfer?.files ?? [])];
+  if (f.length) openFiles(f);
 });
 addEventListener('paste', (e) => {
   if (step !== 'photo' || photo) return;
-  const f = [...(e.clipboardData?.files ?? [])][0];
-  if (f) openFile(f);
+  const f = [...(e.clipboardData?.files ?? [])];
+  if (f.length) openFiles(f);
 });
 
-function openFile(file) {
+function openFiles(files) {
   return busy('Opening the sheet', async () => {
-    $('pages').hidden = true;
-    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
-      const pages = pagesFromPdf(new Uint8Array(await file.arrayBuffer()));
-      if (!pages.length) { toast('InkTally could not find a scanned page in this PDF. Save the page as a picture, or take a photo or screenshot of it.'); return; }
-      const blobs = pages.map((p) => new Blob([p], { type: 'image/jpeg' }));
-      if (blobs.length > 1) {
-        $('pages').replaceChildren(...blobs.map((b, i) => el('button', { type: 'button', className: 'btn quiet', textContent: `Page ${i + 1}`, onclick: () => busy('Opening the page', () => loadImage(b)) })));
-        $('pages').hidden = false;
-      }
-      return loadImage(blobs[0]);
+    const items = [];  // one for each page or photo: { blob, name }
+    let empty = 0;
+    for (const file of files) {
+      const bytes = await file.arrayBuffer();
+      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
+        const pages = pagesFromPdf(new Uint8Array(bytes));
+        if (!pages.length) empty++;
+        items.push(...pages.map((p) => ({ blob: new Blob([p], { type: 'image/jpeg' }) })));
+      } else items.push({ blob: new Blob([bytes], { type: file.type }) });  // our own copy, in case the file is moved
     }
-    return loadImage(file);
+    if (empty) toast('InkTally could not find a scanned page in this PDF. Save the page as a picture, or take a photo or screenshot of it.');
+    const word = files.length === 1 ? 'Page' : 'Photo';
+    const doc = items.length > 1 ? items.map((it, i) => Object.assign(it, { name: `${word} ${i + 1}` })) : null;
+    for (const it of items) if (await loadItem(it, doc)) return;
   });
 }
 
-async function loadImage(blob) {
-  let bmp;
-  try { bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
-  catch { toast('This file could not be opened as a picture. JPG, PNG and scanned PDF files work.'); return; }
+async function decode(blob, turns = 0) {
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   const s = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
   g.drawImage(bmp, 0, 0, w, h);
-  photo = { data: g.getImageData(0, 0, w, h).data, w, h };
-  flat = lines = session = null; dirty = false;
+  bmp.close();
+  let p = { data: g.getImageData(0, 0, w, h).data, w, h };
+  for (let i = 0; i < turns % 4; i++) p = rotate90(p.data, p.w, p.h);
+  return p;
+}
+
+/** Opens a page or photo as its own sheet. Work on any other sheet is kept. */
+async function loadItem(item, doc) {
+  const there = sheets.find((s) => s.item === item);
+  if (there) { if (there !== cur) await show(there); return true; }
+  let p;
+  try { p = await decode(item.blob); }
+  catch { toast('This file could not be opened as a picture. JPG, PNG and scanned PDF files work.'); return false; }
+  const next = doc && cur?.doc === doc ? learned() : known;  // pages of one file are likely in the same handwriting
+  let at = sheets.length;
+  if (cur && !flat) { at = sheets.indexOf(cur); discard(); } else stash();
+  const used = sheets.map((s) => s.name);
+  let n = at + 1;
+  while (used.includes(`Sheet ${n}`)) n++;
+  cur = { name: tabNames([...used, item.name ?? `Sheet ${n}`]).at(-1), item, doc, turns: 0 };
+  sheets.splice(at, 0, cur);
+  photo = p; known = next;
   locate();
+  return true;
+}
+
+const unopened = () => cur?.doc?.filter((it) => !sheets.some((s) => s.item === it)) ?? [];
+function drawPages() {
+  const { doc } = cur;
+  $('pages').hidden = !doc;
+  $('pages').replaceChildren(...(doc ?? []).map((it) => {
+    const b = el('button', { type: 'button', className: `btn${it === cur.item ? '' : ' quiet'}`, textContent: it.name, onclick: () => busy('Opening the page', () => loadItem(it, doc)) });
+    if (it === cur.item) b.setAttribute('aria-current', 'true');
+    return b;
+  }));
 }
 
 function locate() {
@@ -141,6 +242,7 @@ function locate() {
 
 function drawPhoto() {
   $('start').hidden = true; $('corners').hidden = false;
+  drawPages();
   const c = $('photoCanvas');
   c.width = photo.w; c.height = photo.h;
   c.getContext('2d').putImageData(new ImageData(photo.data, photo.w, photo.h), 0, 0);
@@ -177,18 +279,29 @@ function drawPhoto() {
   place();
 }
 
-$('rotate').addEventListener('click', () => busy('Turning the photo', () => { photo = rotate90(photo.data, photo.w, photo.h); locate(); }));
-function startOver(keep) {
-  known = keep && session ? [...known, ...session.examples()].slice(-3000) : [];
-  if (flat) URL.revokeObjectURL(flat.url);
-  photo = flat = lines = session = null; dirty = false;
-  $('start').hidden = false; $('corners').hidden = true;
-  go('photo');
-}
-$('another').addEventListener('click', () => { if (leave()) startOver(false); });
-$('home').addEventListener('click', () => { if (photo && leave()) startOver(false); });
-$('nextSame').addEventListener('click', () => { if (leave()) { startOver(true); toast('Ready for the next sheet. Your answers will come up as suggestions.'); } });
-$('nextNew').addEventListener('click', () => { if (leave()) startOver(false); });
+$('rotate').addEventListener('click', () => busy('Turning the photo', () => { photo = rotate90(photo.data, photo.w, photo.h); cur.turns++; locate(); }));
+$('another').addEventListener('click', () => {
+  if (dirty && !confirm('Leave this sheet? What you have filled in will be lost.')) return;
+  discard();
+  addSheet(true);
+});
+$('home').addEventListener('click', () => { if (cur) addSheet(false); });
+$('nextPage').addEventListener('click', () => { const [it] = unopened(); if (it) busy('Opening the page', () => loadItem(it, cur.doc)); });
+$('nextSame').addEventListener('click', () => { addSheet(true); toast('Ready for the next sheet. Your answers will come up as suggestions.'); });
+$('nextNew').addEventListener('click', () => addSheet(false));
+$('removeSheet').addEventListener('click', () => {
+  if (!confirm(`Remove "${cur.name}" from this Excel file? What you have filled in on it will be lost.`)) return;
+  const at = sheets.indexOf(cur);
+  discard();
+  openSheet(sheets[Math.min(at, sheets.length - 1)]);
+});
+$('clear').addEventListener('click', () => {
+  if (anyDirty() && !confirm(sheets.length > 1 ? `Remove all ${sheets.length} sheets? What you have filled in will be lost.` : 'Leave this sheet? What you have filled in will be lost.')) return;
+  stash();
+  for (const s of sheets) if (s.flat) URL.revokeObjectURL(s.flat.url);
+  sheets = [];
+  addSheet(false);
+});
 
 $('cornersOk').addEventListener('click', () => {
   if (session && dirty && !confirm('Find the lines again? What you have filled in will be lost.')) return;
@@ -569,6 +682,12 @@ function nextCheck() {
 $('nextCheck').addEventListener('click', nextCheck);
 
 const tidy = () => grid.map((row) => row.map((b) => ({ v: value(b), check: unsure(b) })));
+/** Every sheet whose marks have been read, ready for Excel. */
+const finished = () => sheets.filter((s) => (s === cur ? session : s.session)).map((s) => (s === cur ? { name: s.name, cols, rows: tidy() } : {
+  name: s.name, cols: s.cols,
+  rows: s.grid.map((row) => row.map((b) => { const v = s.session.value(b); return { v, check: (v === null || s.doubts.has(b)) && !b.ok }; })),
+}));
+$('sheetName').addEventListener('input', () => { cur.name = $('sheetName').value; dirty = true; drawBook(); summary(); });
 function summary() {
   const n = grid.flat().filter(unsure).length;
   $('tableTitle').textContent = `${many(grid.length, 'row')}, ${many(cols.length, 'column')}`;
@@ -577,12 +696,24 @@ function summary() {
   $('tableNote').textContent = (n ? 'Yellow boxes were skipped, or look more like a different answer. They stay yellow in Excel until you check them. ' : '')
     + (cols.some((c) => c.kind === 'word') ? 'Names and notes are not read for you: type them, or paste a list. ' : '')
     + 'You can retype any box or heading.';
-  const sheets = report(cols, tidy()).slice(1);
-  $('totals').replaceChildren(...sheets.flatMap((s) => {
-    const t = el('table');
+  const tables = finished(), several = tables.length > 1;
+  $('nameRow').hidden = $('removeSheet').hidden = sheets.length < 2;
+  if ($('sheetName').value !== cur.name) $('sheetName').value = cur.name;
+  $('saveXlsx').textContent = several ? `Download Excel, ${tables.length} sheets` : 'Download Excel';
+  $('saveCsv').textContent = several ? 'CSV of this sheet' : 'Download CSV';
+  $('clear').textContent = sheets.length > 1 ? 'Remove all sheets and start again' : 'Remove this sheet and start again';
+  const [page] = unopened();
+  $('nextPage').hidden = !page;
+  if (page) $('nextPage').textContent = `Next: ${page.name}`;
+  const draw = (s, title) => {
+    const t = el('table', { className: s.name === OVERALL.columns ? '' : 'summed' });
     for (const row of s.rows) t.append(el('tr', {}, ...row.map((x, i) => el(row === s.rows[0] ? 'th' : 'td', { textContent: typeof x === 'object' ? x.v : x, className: i < s.freeze[1] || !i ? 'lead' : '' }))));
-    return [el('h3', { textContent: s.name }), el('div', { className: 'scroll' }, t)];
-  }));
+    return [el('h3', { textContent: title }), el('div', { className: 'scroll' }, t)];
+  };
+  $('totals').replaceChildren(
+    ...(several ? combine(tables).slice(tables.length).filter((s) => s.name !== OVERALL.rows).flatMap((s) => draw(s, s.name === OVERALL.columns ? 'Column totals, all sheets' : s.name)) : []),
+    ...report(cols, tidy()).slice(1).flatMap((s) => draw(s, several ? `${s.name}, this sheet` : s.name)),
+  );
 }
 
 function save(data, type, ext) {
@@ -591,9 +722,16 @@ function save(data, type, ext) {
   const a = el('a', { href: url, download: `inktally-${day}.${ext}` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  dirty = false;
 }
-$('saveXlsx').addEventListener('click', () => save(workbook(report(cols, tidy())), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'));
-$('saveCsv').addEventListener('click', () => save(csv(cols, tidy()), 'text/csv;charset=utf-8', 'csv'));
+$('saveXlsx').addEventListener('click', () => busy('Making the Excel file', () => {
+  // A sheet left halfway has not had its last check for odd ones out.
+  for (const s of sheets) if (s !== cur && s.session && s.step !== 'table') s.doubts = s.session.doubts();
+  const tables = finished(), missing = sheets.length - tables.length;
+  save(workbook(tables.length > 1 ? combine(tables) : report(cols, tidy())), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx');
+  dirty = false;
+  for (const s of sheets) s.dirty = false;
+  if (missing) toast(`${many(missing, 'sheet is', 'sheets are')} not in this file, because the marks have not been read yet.`);
+}));
+$('saveCsv').addEventListener('click', () => { save(csv(cols, tidy()), 'text/csv;charset=utf-8', 'csv'); dirty = false; });
 
 go('photo');
