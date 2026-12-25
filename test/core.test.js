@@ -197,7 +197,7 @@ test('several sheets share one file, with totals across them', () => {
 
 test('every phrase on the screens is translated', () => {
   const src = (p) => readFileSync(file(`../src/${p}`), 'utf8'), quoted = "'((?:[^'\\\\]|\\\\.)*)'", used = new Set();
-  for (const code of ['app.js', 'core/report.js', 'core/file.js'].map(src)) {
+  for (const code of ['app.js', 'demo.js', 'core/report.js', 'core/file.js'].map(src)) {
     for (const [, k] of code.matchAll(new RegExp(`\\b(?:t|key)\\(${quoted}`, 'g'))) used.add(k);
     for (const [, , k] of code.matchAll(new RegExp(`\\bmany\\([^,]+, ${quoted}, ${quoted}`, 'g'))) used.add(k);
   }

@@ -14,7 +14,7 @@ Download [`dist/index.html`](dist/index.html) and double-click it. That one file
 
 Press **Try it with a sample sheet** to see it work before using your own.
 
-The screens and the Excel file come in **English, Bahasa Melayu and 中文**. Choose at the top right.
+The screens and the Excel file come in **English, Bahasa Melayu and 中文**. Choose at the top right. The colours follow your device's light or dark setting.
 
 ## How it works
 
@@ -81,7 +81,7 @@ There are no runtime libraries. The parts worth knowing:
 | `src/app.js` | The screens |
 | `src/lang.js`, `src/lang/` | The words on the screens, in each language |
 
-`scripts/make_samples.py` draws test sheets and `npm run bench` scores them.
+`scripts/make_samples.py` draws test sheets and `npm run bench` scores them. `scripts/make_demo.mjs` cuts the small table on the start page from the attendance sample.
 
 ### Ideas that would help
 

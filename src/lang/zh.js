@@ -17,8 +17,11 @@ export default {
   'Try it with a sample sheet': '用示例表格试一试',
   'Open saved work': '打开已保存的进度',
   'Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.': '您的表格只留在这台设备上。本页面无法向外发送任何数据，断网也能使用。',
-  'Present': '出勤',
-  '540 boxes filled in': '已填好 540 格',
+  'Take a photo': '拍照',
+  'Marks that look alike go into one pile.': '相似的记号归成一组。',
+  'You say once what they mean.': '您只需说明一次它们的意思。',
+  'One answer filled in {n} boxes.': '一个答案填好了 {n} 格。',
+  'Show it again': '再看一遍',
 
   // Photo
   'Put the four dots on the corners of the table': '把四个圆点放在表格的四个角上',
