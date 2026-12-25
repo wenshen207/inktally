@@ -2,6 +2,7 @@
 // Layout: a plain first line, then gzip of [length of JSON, JSON, pictures and numbers one after another].
 import { KNOTS } from './grid.js';
 import { DIMS } from './features.js';
+import { key } from '../lang.js';
 
 const MAGIC = 'InkTally progress ', VERSION = 1;
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -52,13 +53,13 @@ export async function encode(sheets, now) {
 export async function decode(bytes) {
   const start = bytes.indexOf(10) + 1;
   const version = Number(dec.decode(bytes.subarray(MAGIC.length, Math.max(MAGIC.length, start - 1))));
-  if (isProgress(bytes) && version > VERSION) throw new ProgressError('This work was saved by a newer InkTally. Get the latest version to open it.');
+  if (isProgress(bytes) && version > VERSION) throw new ProgressError(key('This work was saved by a newer InkTally. Get the latest version to open it.'));
   try {
     if (!isProgress(bytes) || version !== VERSION) throw new Error('not saved work');
     return read(await pipe([bytes.subarray(start)], new DecompressionStream('gzip')));
   } catch (e) {
     console.warn(e);
-    throw new ProgressError('This saved work is damaged or incomplete, so it could not be opened.');
+    throw new ProgressError(key('This saved work is damaged or incomplete, so it could not be opened.'));
   }
 }
 

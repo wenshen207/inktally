@@ -14,6 +14,8 @@ Download [`dist/index.html`](dist/index.html) and double-click it. That one file
 
 Press **Try it with a sample sheet** to see it work before using your own.
 
+The screens and the Excel file come in **English, Bahasa Melayu and 中文**. Choose at the top right.
+
 ## How it works
 
 1. **Photo.** Choose one or more photos or scans. InkTally finds the table and straightens it.
@@ -33,7 +35,7 @@ The Excel file has the table, plus totals written as live formulas, so they upda
 
 - **It does not guess what your codes mean.** There is no trained reading model. It only compares marks on your sheet with each other, so it works for any code, symbol or script.
 - **You see the evidence.** Every value stays next to the ink it came from.
-- **Your sheet stays with you.** The page carries a browser rule (`connect-src 'none'`) that blocks it from sending data anywhere. Nothing is kept after you close it, unless you save a file yourself.
+- **Your sheet stays with you.** The page carries a browser rule (`connect-src 'none'`) that blocks it from sending data anywhere. Nothing is kept after you close it, unless you save a file yourself. The one exception is your choice of language.
 
 ## What it cannot do yet
 
@@ -75,12 +77,13 @@ There are no runtime libraries. The parts worth knowing:
 | `src/core/xlsx.js`, `report.js` | Writes the Excel file |
 | `src/core/progress.js` | Saves work to a file and opens it again |
 | `src/app.js` | The screens |
+| `src/lang.js`, `src/lang/` | The words on the screens, in each language |
 
 `scripts/make_samples.py` draws test sheets and `npm run bench` scores them.
 
 ### Ideas that would help
 
-- Malay, Chinese and other languages for the screens
+- More languages, and corrections to the Malay and Chinese. Each is one file in `src/lang`
 - Tables without ruled lines
 - Reading printed headings
 - Results from real sheets

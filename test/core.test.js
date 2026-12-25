@@ -10,6 +10,7 @@ import { Session } from '../src/core/session.js';
 import { workbook, colName, isNumber, tabNames } from '../src/core/xlsx.js';
 import { report, combine, csv } from '../src/core/report.js';
 import { pagesFromPdf } from '../src/core/pdf.js';
+import { t, many, setLanguage, bestLanguage, LANGUAGES } from '../src/lang.js';
 import { encode, decode, isProgress, ProgressError } from '../src/core/progress.js';
 
 const file = (p) => new URL(p, import.meta.url);
@@ -165,6 +166,45 @@ test('several sheets share one file, with totals across them', () => {
   assert.equal(sheets[3].rows[2][1].f, 'SUM(Totals!C4:C5)');
   assert.deepEqual(plain(sheets[4]), [['Column', "Bob's", 'Site B', 'All'], ['Qty', 12, 10, 22]]);
   assert.equal(sheets[4].rows[1][2].f, `SUM('Site B'!A2:A3)`);
+});
+
+test('every phrase on the screens is translated', () => {
+  const src = (p) => readFileSync(file(`../src/${p}`), 'utf8'), quoted = "'((?:[^'\\\\]|\\\\.)*)'", used = new Set();
+  for (const code of ['app.js', 'core/report.js', 'core/progress.js'].map(src)) {
+    for (const [, k] of code.matchAll(new RegExp(`\\b(?:t|key)\\(${quoted}`, 'g'))) used.add(k);
+    for (const [, , k] of code.matchAll(new RegExp(`\\bmany\\([^,]+, ${quoted}, ${quoted}`, 'g'))) used.add(k);
+  }
+  const html = src('index.html'), body = html.slice(html.indexOf('<body>')).replace(/<script[^]*?<\/script>/g, '');
+  for (const [, k] of body.matchAll(/>([^<]+)</g)) if (k.trim() && k.trim() !== 'InkTally') used.add(k.trim().replace(/\s+/g, ' '));
+  for (const [, k] of body.matchAll(/(?:aria-label|alt)="([^"]+)"/g)) used.add(k);
+  assert.ok(used.size > 150);
+  assert.doesNotMatch(src('style.css'), /content: *"[^"]/, 'words in the stylesheet cannot be translated');
+  const holes = (s) => (s.match(/\{\w+\}/g) ?? []).sort();
+  for (const [code, { words }] of Object.entries(LANGUAGES)) {
+    if (code === 'en') continue;
+    assert.deepEqual([...used].filter((k) => !Object.hasOwn(words, k)), [], `missing from ${code}`);
+    assert.deepEqual(Object.keys(words).filter((k) => !used.has(k)), [], `no longer used, in ${code}`);
+    for (const [k, v] of Object.entries(words)) { assert.ok(v.trim(), k); assert.deepEqual(holes(v), holes(k), `${code}: ${k}`); }
+  }
+});
+
+test('languages: choosing, plurals, and Excel in another language', () => {
+  assert.deepEqual([['ms-MY', 'en'], ['zh-CN'], ['fr', 'zh'], ['fr'], ['constructor'], []].map(bestLanguage), ['ms', 'zh', 'zh', 'en', 'en', 'en']);
+  assert.deepEqual([many(1, '{n} row', '{n} rows'), many(1200, '{n} row', '{n} rows')], ['1 row', '1,200 rows']);
+  assert.equal(t('Next: {name}', { name: '{n} $& x' }), 'Next: {n} $& x');
+  try {
+    setLanguage('zh');
+    assert.equal(many(1, '{n} row', '{n} rows'), '1 行');
+    const c = (v) => ({ v, check: false }), cols = [{ name: '姓名', kind: 'word' }, { name: '1', kind: 'mark' }, { name: '数量', kind: 'number' }], rows = [[c('陈'), c('MC'), c('4')]];
+    const one = report(cols, rows, t);
+    assert.deepEqual(one.map((s) => s.name), ['表格', '合计', '各列合计']);
+    assert.equal(one[1].rows[1][1].f, `COUNTIF('表格'!B2:B2,"=MC")`);
+    // A sheet that has the same name as a totals tab must not take its place.
+    const two = combine([{ name: '合计', cols, rows }, { name: 'B', cols, rows }], t);
+    assert.deepEqual(two.map((s) => s.name), ['合计 (2)', 'B', '合计', '各表合计', '各列合计']);
+    assert.equal(two[3].rows[1][1].f, `SUM('合计'!C2:C2)`);
+    assert.equal(two[4].rows[1][3].v, 8);
+  } finally { setLanguage('en'); }
 });
 
 test('CSV cannot smuggle in formulas', () => {

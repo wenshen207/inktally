@@ -3,23 +3,23 @@ import { findTable, findLines, addLine, lineAt, KNOTS } from './core/grid.js';
 import { crossings, readBox } from './core/cells.js';
 import { Session } from './core/session.js';
 import { workbook, tabNames } from './core/xlsx.js';
-import { report, combine, csv, OVERALL } from './core/report.js';
+import { report, combine, csv } from './core/report.js';
 import { pagesFromPdf } from './core/pdf.js';
 import { encode, decode as decodeProgress, isProgress, ProgressError } from './core/progress.js';
+import { t, many, key, sentences, language, setLanguage, bestLanguage, LANGUAGES } from './lang.js';
 
 /* global SAMPLE, DEMO */
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const svg = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
-const many = (n, one, more = `${one}s`) => `${n.toLocaleString('en')} ${n === 1 ? one : more}`;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 const KINDS = {
-  mark: ['Marks', 'A few marks or codes that repeat, like / OFF MC'],
-  number: ['Numbers', 'Counts, prices, scores'],
-  word: ['Words', 'Names and notes. You type or paste these'],
-  count: ['1, 2, 3…', 'Row numbers, filled in for you'],
-  skip: ['Leave out', 'Not wanted in Excel'],
+  mark: [key('Marks'), key('A few marks or codes that repeat, like / OFF MC')],
+  number: [key('Numbers'), key('Counts, prices, scores')],
+  word: [key('Words'), key('Names and notes. You type or paste these')],
+  count: [key('1, 2, 3…'), key('Row numbers, filled in for you')],
+  skip: [key('Leave out'), key('Not wanted in Excel')],
 };
 const MAX_SIDE = 3000;
 
@@ -44,6 +44,44 @@ let skipped = [];
 let doubts = new Set();
 let dirty = false;
 let step = 'photo';
+
+// ---------- language ----------
+
+// Text written in the page itself: remembered in English, shown in the chosen language.
+const written = [];
+{
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) {
+    if (n.nodeType === 1) { for (const at of ['aria-label', 'alt']) if (n.hasAttribute(at)) { const text = n.getAttribute(at); written.push(() => n.setAttribute(at, t(text))); } continue; }
+    const text = n.data.trim().replace(/\s+/g, ' ');
+    if (!text || text === 'InkTally' || n.parentElement.closest('script, style')) continue;
+    const [, before, after] = /^(\s*)[^]*?(\s*)$/.exec(n.data);
+    written.push(() => { n.data = before + t(text) + after; });
+  }
+}
+function speak(code) {
+  setLanguage(code);
+  document.documentElement.lang = LANGUAGES[language()].tag;
+  $('lang').value = language();
+  for (const put of written) put();
+  document.documentElement.style.setProperty('--not-this', JSON.stringify(t('not this')));  // shown on a tapped mark by the stylesheet
+}
+$('lang').append(...Object.entries(LANGUAGES).map(([value, { name, tag }]) => el('option', { value, textContent: name, lang: tag })));
+let chosen = null;
+try { chosen = localStorage.getItem('inktally-language'); } catch { /* storage may be switched off */ }
+speak(chosen ?? bestLanguage(navigator.languages ?? []));
+$('lang').addEventListener('change', () => {
+  speak($('lang').value);
+  // Only the choice of language is ever kept in the browser.
+  try { localStorage.setItem('inktally-language', language()); } catch { /* it still works until the page is closed */ }
+  $('toast').hidden = true;
+  if (cur) drawPhoto();
+  if (flat) drawLines();
+  if (step === 'marks') showPile($('tiles').children.length > SHOW, true);
+  if (step === 'table') showTable();
+  drawBook();
+  $('lang').focus();
+});
 
 // ---------- moving between steps ----------
 
@@ -75,7 +113,7 @@ async function busy(text, work) {
   $('busyText').textContent = text; $('busy').hidden = false;
   await new Promise((r) => setTimeout(r, 40));
   try { return await work(); }
-  catch (e) { console.error(e); toast('Something went wrong while reading this sheet. Try a clearer or straighter photo.'); }
+  catch (e) { console.error(e); toast(t('Something went wrong while reading this sheet. Try a clearer or straighter photo.')); }
   finally { $('busy').hidden = true; }
 }
 const anyDirty = () => dirty || sheets.some((s) => s !== cur && s.dirty);
@@ -123,7 +161,7 @@ async function show(s) {
   drawPhoto();
   go(!flat ? 'photo' : !session ? 'lines' : s.step === 'table' || !session.nextPile() ? 'table' : 'marks');
 }
-const openSheet = (s) => s !== cur && busy('Opening the sheet', () => show(s));
+const openSheet = (s) => s !== cur && busy(t('Opening the sheet'), () => show(s));
 
 /** Back to the start page for one more sheet. A photo whose lines were never looked for is dropped. */
 function addSheet(sameHand) {
@@ -142,12 +180,12 @@ function drawBook() {
   if (nav.hidden) { nav.replaceChildren(); return; }
   const tab = (s, i) => {
     const left = s === cur ? 0 : s.session ? s.session.units.filter((u) => u.label === null && u.box.typed === null).length : -1;
-    const b = el('button', { type: 'button', textContent: s.name.trim() || `Sheet ${i + 1}`, onclick: () => openSheet(s) });
-    if (left) b.append(el('small', { textContent: left < 0 ? 'not read yet' : `${left.toLocaleString('en')} left` }));
+    const b = el('button', { type: 'button', textContent: s.name.trim() || t('Sheet {n}', { n: i + 1 }), onclick: () => openSheet(s) });
+    if (left) b.append(el('small', { textContent: left < 0 ? t('not read yet') : t('{n} left', { n: left }) }));
     if (s === cur) b.setAttribute('aria-current', 'true');
     return b;
   };
-  const add = el('button', { type: 'button', textContent: cur ? '+ Add a sheet' : 'New sheet', onclick: () => { if (cur) addSheet(true); } });
+  const add = el('button', { type: 'button', textContent: cur ? t('+ Add a sheet') : t('New sheet'), onclick: () => { if (cur) addSheet(true); } });
   if (!cur) add.setAttribute('aria-current', 'true');
   nav.replaceChildren(...sheets.map(tab), add);
   if (had) nav.querySelector('[aria-current]')?.focus();
@@ -155,13 +193,13 @@ function drawBook() {
 
 // ---------- saving work to a file, and opening it again ----------
 
-$('saveWork').addEventListener('click', () => busy('Saving your work', async () => {
+$('saveWork').addEventListener('click', () => busy(t('Saving your work'), async () => {
   keep();
   const file = await encode(sheets.map((s) => ({ ...s, read: s.session && { ...s.basis, cols: s.cols, answers: s.session.answers() } })), sheets.indexOf(cur));
   save(file, file.type, 'inktally', 'inktally-progress');
   dirty = false;
   for (const s of sheets) s.dirty = false;
-  toast('Saved to your downloads. The file holds your photos and answers, so look after it like the paper sheets.');
+  toast(t('Saved to your downloads. The file holds your photos and answers, so look after it like the paper sheets.'));
 }));
 $('saved').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, true); });
 
@@ -169,11 +207,11 @@ $('saved').addEventListener('change', (e) => { const f = [...e.target.files]; e.
 async function openWork(bytes) {
   let work;
   try { work = await decodeProgress(bytes); }
-  catch (e) { if (!(e instanceof ProgressError)) throw e; toast(e.message); return false; }
+  catch (e) { if (!(e instanceof ProgressError)) throw e; toast(t(e.message)); return false; }
   const names = tabNames([...sheets.map((s) => s.name), ...work.sheets.map((s) => s.name)]).slice(sheets.length);
   const added = [];
   for (const [i, s] of work.sheets.entries()) {
-    $('busyText').textContent = work.sheets.length > 1 ? `Opening sheet ${i + 1} of ${work.sheets.length}` : 'Opening your work';
+    $('busyText').textContent = work.sheets.length > 1 ? t('Opening sheet {n} of {all}', { n: i + 1, all: work.sheets.length }) : t('Opening your work');
     await new Promise((r) => setTimeout(r));
     const { read, ...rest } = s, sheet = { ...EMPTY(), ...rest, name: sheets.length ? names[i] : s.name };
     if (s.flat) sheet.flat.url = URL.createObjectURL(s.flat.jpeg);
@@ -187,11 +225,11 @@ async function openWork(bytes) {
   }
   const open = added[Math.max(0, work.now)];
   try { await decode(open.item.blob); }  // before anything here is put aside
-  catch { toast('The photo in this saved work is damaged, so it could not be opened.'); return false; }
+  catch { toast(t('The photo in this saved work is damaged, so it could not be opened.')); return false; }
   if (cur && !flat) discard(); else stash();
   sheets.push(...added);
   await show(open);
-  toast(added.length > 1 ? `${added.length} sheets opened. Carry on where you left off.` : 'Your work is open. Carry on where you left off.');
+  toast(added.length > 1 ? t('{n} sheets opened. Carry on where you left off.', { n: added.length }) : t('Your work is open. Carry on where you left off.'));
   return true;
 }
 
@@ -218,22 +256,22 @@ addEventListener('paste', (e) => {
 });
 
 function openFiles(files, saved = false) {
-  return busy('Opening the sheet', async () => {
+  return busy(t('Opening the sheet'), async () => {
     const items = [];  // one for each page or photo: { blob, name }
     let empty = 0;
     for (const file of files) {
       const bytes = await file.arrayBuffer();
       if (isProgress(new Uint8Array(bytes))) await openWork(new Uint8Array(bytes));
-      else if (saved) toast('This is not work saved by InkTally. Those files end in .inktally.');
+      else if (saved) toast(t('This is not work saved by InkTally. Those files end in .inktally.'));
       else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
         const pages = pagesFromPdf(new Uint8Array(bytes));
         if (!pages.length) empty++;
         items.push(...pages.map((p) => ({ blob: new Blob([p], { type: 'image/jpeg' }) })));
       } else items.push({ blob: new Blob([bytes], { type: file.type }) });  // our own copy, in case the file is moved
     }
-    if (empty) toast('InkTally could not find a scanned page in this PDF. Save the page as a picture, or take a photo or screenshot of it.');
-    const word = files.length === 1 ? 'Page' : 'Photo';
-    const doc = items.length > 1 ? items.map((it, i) => Object.assign(it, { name: `${word} ${i + 1}` })) : null;
+    if (empty) toast(t('InkTally could not find a scanned page in this PDF. Save the page as a picture, or take a photo or screenshot of it.'));
+    const called = (n) => (files.length === 1 ? t('Page {n}', { n }) : t('Photo {n}', { n }));
+    const doc = items.length > 1 ? items.map((it, i) => Object.assign(it, { name: called(i + 1) })) : null;
     for (const it of items) if (await loadItem(it, doc)) return;
   });
 }
@@ -258,14 +296,14 @@ async function loadItem(item, doc) {
   if (there) { if (there !== cur) await show(there); return true; }
   let p;
   try { p = await decode(item.blob); }
-  catch { toast('This file could not be opened as a picture. JPG, PNG and scanned PDF files work.'); return false; }
+  catch { toast(t('This file could not be opened as a picture. JPG, PNG and scanned PDF files work.')); return false; }
   const next = doc && cur?.doc === doc ? learned() : known;  // pages of one file are likely in the same handwriting
   let at = sheets.length;
   if (cur && !flat) { at = sheets.indexOf(cur); discard(); } else stash();
   const used = sheets.map((s) => s.name);
   let n = at + 1;
-  while (used.includes(`Sheet ${n}`)) n++;
-  cur = { name: tabNames([...used, item.name ?? `Sheet ${n}`]).at(-1), item, doc, turns: 0 };
+  while (used.includes(t('Sheet {n}', { n }))) n++;
+  cur = { name: tabNames([...used, item.name ?? t('Sheet {n}', { n })]).at(-1), item, doc, turns: 0 };
   sheets.splice(at, 0, cur);
   photo = p; known = next;
   locate();
@@ -277,7 +315,7 @@ function drawPages() {
   const { doc } = cur;
   $('pages').hidden = !doc;
   $('pages').replaceChildren(...(doc ?? []).map((it) => {
-    const b = el('button', { type: 'button', className: `btn${it === cur.item ? '' : ' quiet'}`, textContent: it.name, onclick: () => busy('Opening the page', () => loadItem(it, doc)) });
+    const b = el('button', { type: 'button', className: `btn${it === cur.item ? '' : ' quiet'}`, textContent: it.name, onclick: () => busy(t('Opening the page'), () => loadItem(it, doc)) });
     if (it === cur.item) b.setAttribute('aria-current', 'true');
     return b;
   }));
@@ -286,9 +324,7 @@ function drawPages() {
 function locate() {
   const { corners: q, found } = findTable(toGray(photo.data, photo.w, photo.h));
   corners = q;
-  $('cornerNote').textContent = found
-    ? 'InkTally thinks it found them. Drag any dot that is off.'
-    : 'InkTally could not see a clear table here. Drag each dot to a corner of the table.';
+  cur.found = found;
   drawPhoto();
   go('photo');
 }
@@ -296,6 +332,9 @@ function locate() {
 function drawPhoto() {
   $('start').hidden = true; $('corners').hidden = false;
   drawPages();
+  $('cornerNote').textContent = cur.found ?? true
+    ? t('InkTally thinks it found them. Drag any dot that is off.')
+    : t('InkTally could not see a clear table here. Drag each dot to a corner of the table.');
   const c = $('photoCanvas');
   c.width = photo.w; c.height = photo.h;
   c.getContext('2d').putImageData(new ImageData(photo.data, photo.w, photo.h), 0, 0);
@@ -305,9 +344,9 @@ function drawPhoto() {
   const poly = svg('polygon', {});
   s.replaceChildren(poly);
   for (const d of $('photoStage').querySelectorAll('.dot')) d.remove();
-  const names = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
+  const names = [t('Top left corner. Use the arrow keys to move it.'), t('Top right corner. Use the arrow keys to move it.'), t('Bottom right corner. Use the arrow keys to move it.'), t('Bottom left corner. Use the arrow keys to move it.')];
   const dots = corners.map((_, i) => {
-    const d = el('button', { type: 'button', className: 'dot', ariaLabel: `${names[i]} corner. Use the arrow keys to move it.` });
+    const d = el('button', { type: 'button', className: 'dot', ariaLabel: names[i] });
     const move = (x, y) => { corners[i] = [clamp(x, 0, photo.w - 1), clamp(y, 0, photo.h - 1)]; place(); };
     d.addEventListener('pointerdown', (e) => { d.setPointerCapture(e.pointerId); e.preventDefault(); d.focus(); });
     d.addEventListener('pointermove', (e) => {
@@ -332,24 +371,24 @@ function drawPhoto() {
   place();
 }
 
-$('rotate').addEventListener('click', () => busy('Turning the photo', () => { photo = rotate90(photo.data, photo.w, photo.h); cur.turns++; locate(); }));
+$('rotate').addEventListener('click', () => busy(t('Turning the photo'), () => { photo = rotate90(photo.data, photo.w, photo.h); cur.turns++; locate(); }));
 $('another').addEventListener('click', () => {
-  if (dirty && !confirm('Leave this sheet? What you have filled in will be lost.')) return;
+  if (dirty && !confirm(t('Leave this sheet? What you have filled in will be lost.'))) return;
   discard();
   addSheet(true);
 });
 $('home').addEventListener('click', () => { if (cur) addSheet(false); });
-$('nextPage').addEventListener('click', () => { const [it] = unopened(); if (it) busy('Opening the page', () => loadItem(it, cur.doc)); });
-$('nextSame').addEventListener('click', () => { addSheet(true); toast('Ready for the next sheet. Your answers will come up as suggestions.'); });
+$('nextPage').addEventListener('click', () => { const [it] = unopened(); if (it) busy(t('Opening the page'), () => loadItem(it, cur.doc)); });
+$('nextSame').addEventListener('click', () => { addSheet(true); toast(t('Ready for the next sheet. Your answers will come up as suggestions.')); });
 $('nextNew').addEventListener('click', () => addSheet(false));
 $('removeSheet').addEventListener('click', () => {
-  if (!confirm(`Remove "${cur.name}" from this Excel file? What you have filled in on it will be lost.`)) return;
+  if (!confirm(t('Remove "{name}" from this Excel file? What you have filled in on it will be lost.', { name: cur.name }))) return;
   const at = sheets.indexOf(cur);
   discard();
   openSheet(sheets[Math.min(at, sheets.length - 1)]);
 });
 $('clear').addEventListener('click', () => {
-  if (anyDirty() && !confirm(sheets.length > 1 ? `Remove all ${sheets.length} sheets? What you have filled in will be lost.` : 'Leave this sheet? What you have filled in will be lost.')) return;
+  if (anyDirty() && !confirm(sheets.length > 1 ? t('Remove all {n} sheets? What you have filled in will be lost.', { n: sheets.length }) : t('Leave this sheet? What you have filled in will be lost.'))) return;
   stash();
   for (const s of sheets) if (s.flat) URL.revokeObjectURL(s.flat.url);
   sheets = [];
@@ -357,10 +396,10 @@ $('clear').addEventListener('click', () => {
 });
 
 $('cornersOk').addEventListener('click', () => {
-  if (session && dirty && !confirm('Find the lines again? What you have filled in will be lost.')) return;
-  busy('Finding the lines', async () => {
+  if (session && dirty && !confirm(t('Find the lines again? What you have filled in will be lost.'))) return;
+  busy(t('Finding the lines'), async () => {
     const f = flatten(photo.data, photo.w, photo.h, corners);
-    if (!f) { toast('Those corners do not make a four-sided shape. Drag them back onto the table.'); return; }
+    if (!f) { toast(t('Those corners do not make a four-sided shape. Drag them back onto the table.')); return; }
     whiten(f);
     if (flat) URL.revokeObjectURL(flat.url);
     const c = new OffscreenCanvas(f.w, f.h);
@@ -394,10 +433,10 @@ function guessKinds() {
 
 function drawLines() {
   const nr = Math.max(0, lines.rows.length - 1), nc = Math.max(0, lines.cols.length - 1);
-  $('gridCount').textContent = nr && nc ? `${many(nr, 'row')} and ${many(nc, 'column')} found` : 'No lines found yet';
+  $('gridCount').textContent = nr && nc ? t('{rows} and {columns} found', { rows: many(nr, '{n} row', '{n} rows'), columns: many(nc, '{n} column', '{n} columns') }) : t('No lines found yet');
   $('lineNote').textContent = nr && nc
-    ? 'Check that each blue line sits on a ruled line. Then check the coloured strip: tap a column, or drag across several, and choose what is in them.'
-    : 'Add the lines yourself with "Add across" and "Add down", or go back and move the corners.';
+    ? t('Check that each blue line sits on a ruled line. Then check the coloured strip: tap a column, or drag across several, and choose what is in them.')
+    : t('Add the lines yourself with "Add across" and "Add down", or go back and move the corners.');
   $('linesOk').disabled = !(nr && nc);
   $('lineStage').style.width = nc > 14 ? `max(100%, ${nc * 38}px)` : 'min(100%, 1000px)';
   const s = $('lineSvg');
@@ -416,7 +455,7 @@ function drawLines() {
   s.setAttribute('class', tool === 'remove' ? 'remove' : tool === 'off' ? '' : 'add');
   for (const dir of ['row', 'col']) {
     lines[`${dir}s`].forEach((line, i) => {
-      const g = svg('g', tool === 'remove' ? { tabindex: 0, role: 'button', 'aria-label': `Remove ${dir === 'row' ? 'row' : 'column'} line ${i + 1}` } : {});
+      const g = svg('g', tool === 'remove' ? { tabindex: 0, role: 'button', 'aria-label': dir === 'row' ? t('Remove row line {n}', { n: i + 1 }) : t('Remove column line {n}', { n: i + 1 }) } : {});
       const points = poly(line, dir).join(' ');
       g.append(svg('polyline', { points, class: 'seen' }), svg('polyline', { points, class: 'hit' }));
       if (tool === 'remove') {
@@ -451,15 +490,15 @@ for (const id of ['skipTop', 'skipEnd']) $(id).addEventListener('input', drawLin
 function drawStrip() {
   const at = lines.cols.map((l) => lineAt(l, 0) / flat.w * 100);
   $('strip').replaceChildren(...kinds.map((k, i) => {
-    const b = el('button', { type: 'button', className: `k-${k}`, ariaPressed: picked.has(i), ariaLabel: `Column ${i + 1}: ${KINDS[k][0]}`, textContent: at[i + 1] - at[i] > 7 ? KINDS[k][0] : i + 1 });
+    const b = el('button', { type: 'button', className: `k-${k}`, ariaPressed: picked.has(i), ariaLabel: t('Column {n}: {kind}', { n: i + 1, kind: t(KINDS[k][0]) }), textContent: at[i + 1] - at[i] > 7 ? t(KINDS[k][0]) : i + 1 });
     b.dataset.i = i;
     b.style.left = `${at[i]}%`; b.style.width = `${at[i + 1] - at[i]}%`;
     return b;
   }));
-  $('kindLegend').textContent = picked.size ? `${many(picked.size, 'column')} chosen: what is in ${picked.size === 1 ? 'it' : 'them'}?` : 'What is in each column';
+  $('kindLegend').textContent = picked.size ? many(picked.size, '{n} column chosen: what is in it?', '{n} columns chosen: what is in them?') : t('What is in each column');
   const now = new Set([...picked].map((i) => kinds[i]));
   $('kinds').replaceChildren(...Object.entries(KINDS).map(([k, [name, tip]]) => {
-    const b = el('button', { type: 'button', className: `k-${k}`, textContent: name, title: tip, disabled: !picked.size, ariaPressed: now.has(k) });
+    const b = el('button', { type: 'button', className: `k-${k}`, textContent: t(name), title: t(tip), disabled: !picked.size, ariaPressed: now.has(k) });
     b.addEventListener('click', () => { for (const i of picked) kinds[i] = k; picked = new Set(); drawLines(); });
     return b;
   }));
@@ -510,17 +549,17 @@ function cutBoxes(flat, { lines, top, end }, heads) {
 }
 
 $('linesOk').addEventListener('click', () => {
-  if (!kinds.some((k) => k !== 'skip')) { toast('Every column is set to "Leave out". Choose at least one to keep.'); return; }
-  busy('Reading the marks', () => {
+  if (!kinds.some((k) => k !== 'skip')) { toast(t('Every column is set to "Leave out". Choose at least one to keep.')); return; }
+  busy(t('Reading the marks'), () => {
     const before = session ? { ex: session.examples(), typed: new Map(boxes.filter((b) => b.typed !== null).map((b) => [`${b.r},${b.c}`, b.typed])), names: new Map(cols.map((c) => [c.c, c.name])) } : null;
     const nr = lines.rows.length - 1;
     const top = clamp(+$('skipTop').value || 0, 0, nr), end = clamp(+$('skipEnd').value || 0, 0, nr - top);
-    if (top + end >= nr) { toast('All the rows are left out. Lower the numbers under "Rows to leave out".'); return; }
+    if (top + end >= nr) { toast(t('All the rows are left out. Lower the numbers under "Rows to leave out".')); return; }
     const keep = kinds.map((k, c) => ({ kind: k, c })).filter((k) => k.kind !== 'skip');
     let n = 0;
     const main = keep.filter((k) => k.kind === 'mark' || k.kind === 'number').length;
     const heads = keep.map(({ kind, c }) => {
-      const name = kind === 'count' ? 'No' : kind === 'word' ? (keep.filter((k) => k.kind === 'word').length === 1 ? 'Name' : `Words ${c + 1}`) : main >= 28 && main <= 31 ? String(++n) : `Column ${++n}`;
+      const name = kind === 'count' ? t('No') : kind === 'word' ? (keep.filter((k) => k.kind === 'word').length === 1 ? t('Name') : t('Words {n}', { n: c + 1 })) : main >= 28 && main <= 31 ? String(++n) : t('Column {n}', { n: ++n });
       return { kind, c, name: before?.names.get(c) ?? name };
     });
     basis = { lines: structuredClone(lines), top, end };  // the lines may be changed later without reading again
@@ -562,7 +601,7 @@ function unitRect(u) {
 }
 
 const SHOW = 120;
-function showPile(all = false) {
+function showPile(all = false, same = all) {
   const waiting = new Set(skipped.flatMap((p) => p.units));
   // Hide skipped marks while there are others to ask about.
   for (const u of waiting) if (u.label !== null) waiting.delete(u);
@@ -570,36 +609,40 @@ function showPile(all = false) {
   for (const [b] of hold) b.typed ??= '\u0000';
   const next = session.nextPile();
   for (const [b, t] of hold) b.typed = t;
-  if (!all || !pile) { pile = next; strays = new Set(); }
+  if (!same || !pile) { pile = next; strays = new Set(); }
   const total = session.units.length, left = session.units.filter((u) => u.label === null && u.box.typed === null).length;
   $('meter').firstElementChild.style.width = `${total ? (total - left) / total * 100 : 100}%`;
-  $('progressText').textContent = `${(total - left).toLocaleString('en')} of ${many(total, 'mark')} read`;
+  $('progressText').textContent = many(total, '{done} of {n} mark read', '{done} of {n} marks read', { done: total - left });
   $('undo').disabled = !session.history.length;
   const form = $('answerForm');
   if (!pile) {
     if (step === 'marks') {
       const n = waiting.size;
       go('table');
-      toast(n ? `Done. ${many(n, 'skipped mark')} left, shown in yellow. Go back to Marks to answer them together.` : 'Every mark is read. Give the table a last look.');
+      toast(n ? many(n, 'Done. {n} skipped mark left, shown in yellow. Go back to Marks to answer it.', 'Done. {n} skipped marks left, shown in yellow. Go back to Marks to answer them together.') : t('Every mark is read. Give the table a last look.'));
     }
     return;
   }
   const n = pile.units.length, digits = pile.kind === 'number';
-  $('pileTitle').textContent = pile.hint === '' ? 'Leave these empty too?' : pile.hint !== null ? `${n === 1 ? 'Is this' : `Are these ${n.toLocaleString('en')} all`} "${pile.hint}"?` : n === 1 ? 'One on its own' : `${many(n, digits ? 'digit' : 'mark')} that look alike`;
-  $('pileNote').textContent = n === 1 ? 'Type what it says. If it is only a smudge, leave it empty.' : 'The least alike come first. Tap any that do not belong, and InkTally will ask about them again.';
+  $('pileTitle').textContent = pile.hint === '' ? t('Leave these empty too?')
+    : pile.hint !== null ? (n === 1 ? t('Is this "{hint}"?', { hint: pile.hint }) : t('Are these {n} all "{hint}"?', { n, hint: pile.hint }))
+      : n === 1 ? t('One on its own') : digits ? t('{n} digits that look alike', { n }) : t('{n} marks that look alike', { n });
+  $('pileNote').textContent = n === 1 ? t('Type what it says. If it is only a smudge, leave it empty.') : t('The least alike come first. Tap any that do not belong, and InkTally will ask about them again.');
   $('pileStack').style.setProperty('--depth', n === 1 ? 0 : clamp(Math.round(Math.log2(n)), 1, 7));
   const shown = all ? pile.units : pile.units.slice(0, SHOW);
   const wide = Math.max(...shown.slice(0, 40).map((u) => { const r = unitRect(u); return r.w / r.h; }));
   const tileW = clamp(Math.round(58 * wide) + 10, 56, 190);
   $('tiles').style.setProperty('--tile', `${tileW}px`);
   $('tiles').replaceChildren(...shown.map((u, i) => {
-    const b = el('button', { type: 'button', className: 'tile', ariaPressed: strays.has(u), ariaLabel: `Row ${grid.findIndex((g) => g.includes(u.box)) + 1}, ${cols.find((c) => c.c === u.box.c).name}. Tap if it does not belong.`.replace('.', digits ? `, digit ${u.at + 1}.` : '.') }, picture(unitRect(u), tileW - 6, 58));
+    const at = { row: grid.findIndex((g) => g.includes(u.box)) + 1, column: cols.find((c) => c.c === u.box.c).name, n: u.at + 1 };
+    const says = digits ? t('Row {row}, {column}, digit {n}. Tap if it does not belong.', at) : t('Row {row}, {column}. Tap if it does not belong.', at);
+    const b = el('button', { type: 'button', className: 'tile', ariaPressed: strays.has(u), ariaLabel: says }, picture(unitRect(u), tileW - 6, 58));
     b.dataset.i = i;
     return b;
   }));
   $('showAll').hidden = shown.length === n;
-  $('showAll').textContent = `Show all ${n.toLocaleString('en')}`;
-  if (!all) $('answer').value = pile.hint ?? '';
+  $('showAll').textContent = t('Show all {n}', { n });
+  if (!same) $('answer').value = pile.hint ?? '';
   const used = [...new Set(session.units.filter((u) => u.label && u.kind === pile.kind).map((u) => u.label))];
   $('used').replaceChildren(...used.map((l) => el('button', { type: 'button', textContent: l, onclick: () => { $('answer').value = l; fillText(); form.requestSubmit(); } })));
   fillText();
@@ -607,10 +650,10 @@ function showPile(all = false) {
 }
 function fillText() {
   const n = pile.units.length - strays.size, v = $('answer').value.trim();
-  $('fill').textContent = `Fill in ${n.toLocaleString('en')}`;
+  $('fill').textContent = t('Fill in {n}', { n });
   // An empty answer is a separate button, so a stray Enter cannot wipe out a pile.
   $('fill').disabled = !v || !n;
-  $('smudge').textContent = n === 1 ? 'Leave this one empty' : 'Leave these empty';
+  $('smudge').textContent = n === 1 ? t('Leave this one empty') : t('Leave these empty');
   $('smudge').disabled = !n;
 }
 $('answer').addEventListener('input', fillText);
@@ -647,19 +690,19 @@ function showTable() {
   const pic = { mark: [64, 40], number: [120, 40], word: [260, 44], count: [40, 40] };
   const stick = cols.findIndex((c) => c.kind === 'word');
   const head = el('tr', {}, ...cols.map((col, i) => {
-    const input = el('input', { value: col.name, ariaLabel: `Name of column ${i + 1}` });
+    const input = el('input', { value: col.name, ariaLabel: t('Name of column {n}', { n: i + 1 }) });
     input.addEventListener('input', () => { col.name = input.value; dirty = true; });
     const th = el('th', { className: `${col.kind === 'word' ? 'word' : ''}${i === stick ? ' stick' : ''}` });
     if (col.head && col.kind !== 'count') th.append(picture(col.head, pic[col.kind][0], 26));
     th.append(input);
     if (col.kind === 'word') {
-      const fill = el('div', { className: 'colfill' }, el('button', { type: 'button', className: 'link', textContent: 'Paste a list', onclick: () => pasteList(i) }));
+      const fill = el('div', { className: 'colfill' }, el('button', { type: 'button', className: 'link', textContent: t('Paste a list'), onclick: () => pasteList(i) }));
       th.append(fill);
     }
     return th;
   }));
   const body = grid.map((row, r) => el('tr', {}, ...row.map((b, c) => {
-    const input = el('input', { value: value(b) ?? '', ariaLabel: `Row ${r + 1}, ${cols[c].name}` });
+    const input = el('input', { value: value(b) ?? '', ariaLabel: t('Row {row}, {column}', { row: r + 1, column: cols[c].name }) });
     input.dataset.r = r; input.dataset.c = c;
     const td = el('td', { className: `${b.kind === 'word' ? 'word' : ''}${c === stick ? ' stick' : ''}${unsure(b) ? ' check' : ''}` });
     if (b.kind !== 'count') td.append(picture(b.rect, ...pic[b.kind]));
@@ -690,7 +733,8 @@ $('grid').addEventListener('focusin', (e) => {
   if (b.kind === 'count') { $('loupe').hidden = true; return; }
   const name = grid[+r].find((x) => x.kind === 'word' && x.typed)?.typed;
   $('loupePic').replaceChildren(picture(b.rect, Math.min(420, innerWidth * .5), 110));
-  $('loupeText').textContent = `${name || `Row ${+r + 1}`}, ${cols[+c].name}${unsure(b) ? '. Check this one, then press Enter.' : ''}`;
+  const at = { who: name || t('Row {n}', { n: +r + 1 }), column: cols[+c].name };
+  $('loupeText').textContent = unsure(b) ? t('{who}, {column}. Check this one, then press Enter.', at) : t('{who}, {column}', at);
   $('loupe').hidden = false;
   e.target.select();
 });
@@ -701,7 +745,7 @@ $('grid').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     const b = grid[+r][+c];
-    if (unsure(b)) { setCell(+r, +c, e.target.value); summary(); if (!nextCheck()) toast('Nothing left to check.'); } else to(+r + 1, +c);
+    if (unsure(b)) { setCell(+r, +c, e.target.value); summary(); if (!nextCheck()) toast(t('Nothing left to check.')); } else to(+r + 1, +c);
   } else if (e.key === 'ArrowDown') to(+r + 1, +c);
   else if (e.key === 'ArrowUp') to(+r - 1, +c);
 });
@@ -721,11 +765,12 @@ function fillFrom(r0, c0, text) {
   }));
   summary();
   const over = rows.length - (grid.length - r0);
-  toast(over > 0 ? `Filled ${many(n, 'box', 'boxes')}. The list has ${many(over, 'more line')} than the table has rows, so check they line up.` : `Filled ${many(n, 'box', 'boxes')}.`);
+  const boxes = many(n, '{n} box', '{n} boxes');
+  toast(over > 0 ? many(over, 'Filled {boxes}. The list has {n} more line than the table has rows, so check they line up.', 'Filled {boxes}. The list has {n} more lines than the table has rows, so check they line up.', { boxes }) : t('Filled {boxes}.', { boxes }));
 }
 function pasteList(c) {
   const d = $('paste');
-  $('pasteTitle').textContent = `Paste a list into "${cols[c].name}"`;
+  $('pasteTitle').textContent = t('Paste a list into "{column}"', { column: cols[c].name });
   $('pasteText').value = grid.map((r) => r[c].typed ?? '').join('\n').trimEnd();
   d.onclose = () => { if (d.returnValue === 'ok') fillFrom(0, c, $('pasteText').value); d.returnValue = ''; };
   d.showModal();
@@ -751,29 +796,31 @@ const finished = () => sheets.filter((s) => (s === cur ? session : s.session)).m
 $('sheetName').addEventListener('input', () => { cur.name = $('sheetName').value; dirty = true; drawBook(); summary(); });
 function summary() {
   const n = grid.flat().filter(unsure).length;
-  $('tableTitle').textContent = `${many(grid.length, 'row')}, ${many(cols.length, 'column')}`;
+  $('tableTitle').textContent = t('{rows}, {columns}', { rows: many(grid.length, '{n} row', '{n} rows'), columns: many(cols.length, '{n} column', '{n} columns') });
   $('nextCheck').hidden = !n;
-  $('nextCheck').textContent = `Check ${n.toLocaleString('en')} in yellow`;
-  $('tableNote').textContent = (n ? 'Yellow boxes were skipped, or look more like a different answer. They stay yellow in Excel until you check them. ' : '')
-    + (cols.some((c) => c.kind === 'word') ? 'Names and notes are not read for you: type them, or paste a list. ' : '')
-    + 'You can retype any box or heading.';
+  $('nextCheck').textContent = t('Check {n} in yellow', { n });
+  $('tableNote').textContent = sentences([
+    ...(n ? [t('Yellow boxes were skipped, or look more like a different answer. They stay yellow in Excel until you check them.')] : []),
+    ...(cols.some((c) => c.kind === 'word') ? [t('Names and notes are not read for you: type them, or paste a list.')] : []),
+    t('You can retype any box or heading.'),
+  ]);
   const tables = finished(), several = tables.length > 1;
   $('nameRow').hidden = $('removeSheet').hidden = sheets.length < 2;
   if ($('sheetName').value !== cur.name) $('sheetName').value = cur.name;
-  $('saveXlsx').textContent = several ? `Download Excel, ${tables.length} sheets` : 'Download Excel';
-  $('saveCsv').textContent = several ? 'CSV of this sheet' : 'Download CSV';
-  $('clear').textContent = sheets.length > 1 ? 'Remove all sheets and start again' : 'Remove this sheet and start again';
+  $('saveXlsx').textContent = several ? t('Download Excel, {n} sheets', { n: tables.length }) : t('Download Excel');
+  $('saveCsv').textContent = several ? t('CSV of this sheet') : t('Download CSV');
+  $('clear').textContent = sheets.length > 1 ? t('Remove all sheets and start again') : t('Remove this sheet and start again');
   const [page] = unopened();
   $('nextPage').hidden = !page;
-  if (page) $('nextPage').textContent = `Next: ${page.name}`;
+  if (page) $('nextPage').textContent = t('Next: {name}', { name: page.name });
   const draw = (s, title) => {
-    const t = el('table', { className: s.name === OVERALL.columns ? '' : 'summed' });
-    for (const row of s.rows) t.append(el('tr', {}, ...row.map((x, i) => el(row === s.rows[0] ? 'th' : 'td', { textContent: typeof x === 'object' ? x.v : x, className: i < s.freeze[1] || !i ? 'lead' : '' }))));
-    return [el('h3', { textContent: title }), el('div', { className: 'scroll' }, t)];
+    const table = el('table', { className: s.id === 'columns' ? '' : 'summed' });
+    for (const row of s.rows) table.append(el('tr', {}, ...row.map((x, i) => el(row === s.rows[0] ? 'th' : 'td', { textContent: typeof x === 'object' ? x.v : x, className: i < s.freeze[1] || !i ? 'lead' : '' }))));
+    return [el('h3', { textContent: title }), el('div', { className: 'scroll' }, table)];
   };
   $('totals').replaceChildren(
-    ...(several ? combine(tables).slice(tables.length).filter((s) => s.name !== OVERALL.rows).flatMap((s) => draw(s, s.name === OVERALL.columns ? 'Column totals, all sheets' : s.name)) : []),
-    ...report(cols, tidy()).slice(1).flatMap((s) => draw(s, several ? `${s.name}, this sheet` : s.name)),
+    ...(several ? combine(tables, t).slice(tables.length).filter((s) => s.id !== 'rows').flatMap((s) => draw(s, s.id === 'columns' ? t('Column totals, all sheets') : s.name)) : []),
+    ...report(cols, tidy(), t).slice(1).flatMap((s) => draw(s, several ? t('{name}, this sheet', { name: s.name }) : s.name)),
   );
 }
 
@@ -784,14 +831,14 @@ function save(data, type, ext, name = 'inktally') {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-$('saveXlsx').addEventListener('click', () => busy('Making the Excel file', () => {
+$('saveXlsx').addEventListener('click', () => busy(t('Making the Excel file'), () => {
   // A sheet left halfway has not had its last check for odd ones out.
   for (const s of sheets) if (s !== cur && s.session) s.doubts ??= s.session.doubts();
   const tables = finished(), missing = sheets.length - tables.length;
-  save(workbook(tables.length > 1 ? combine(tables) : report(cols, tidy())), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx');
+  save(workbook(tables.length > 1 ? combine(tables, t) : report(cols, tidy(), t)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx');
   dirty = false;
   for (const s of sheets) s.dirty = false;
-  if (missing) toast(`${many(missing, 'sheet is', 'sheets are')} not in this file, because the marks have not been read yet.`);
+  if (missing) toast(many(missing, '{n} sheet is not in this file, because its marks have not been read yet.', '{n} sheets are not in this file, because their marks have not been read yet.'));
 }));
 $('saveCsv').addEventListener('click', () => { save(csv(cols, tidy()), 'text/csv;charset=utf-8', 'csv'); dirty = false; });
 

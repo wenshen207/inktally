@@ -3,7 +3,7 @@
   --desk: #dfeae1; --desk2: #cddccf; --sheet: #fff; --rule: #a9bfae;
   --ink: #22307f; --ink2: #16205c; --text: #1b2230; --soft: #4a5a50;
   --mark: #ffe45c; --red: #b3202c;
-  font: 400 17px/1.5 "Atkinson Hyperlegible", system-ui, sans-serif;
+  font: 400 17px/1.5 "Atkinson Hyperlegible", system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   color: var(--text); background: var(--desk);
 }
 * { box-sizing: border-box; }
@@ -13,11 +13,12 @@ h1, h2, h3, p, ol, fieldset { margin: 0; padding: 0; border: 0; }
 h1 { font-size: clamp(2.2rem, 5.4vw, 4rem); line-height: 1.04; letter-spacing: -.02em; color: var(--ink); text-wrap: balance; }
 h2 { font-size: 1.45rem; line-height: 1.2; color: var(--ink); text-wrap: balance; }
 h3 { font-size: 1.1rem; color: var(--ink); }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
 .top { display: flex; align-items: center; gap: 2rem; padding: .7rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--rule); }
 .brand { border: 0; background: none; padding: .2rem 0; font-weight: 700; font-size: 1.15rem; color: var(--ink); cursor: pointer; }
+.lang { border: 1px solid var(--rule); border-radius: 3px; background: var(--sheet); color: var(--ink); padding: .3rem .4rem; font-size: .95rem; cursor: pointer; }
 .steps { display: flex; list-style: none; margin-left: auto; gap: .2rem; }
 .steps button { border: 0; border-bottom: 3px solid transparent; background: none; padding: .35rem .7rem; color: var(--soft); cursor: pointer; }
 .steps button:disabled { cursor: default; opacity: .65; }
@@ -112,7 +113,7 @@ legend { font-weight: 700; margin-bottom: .35rem; padding: 0; }
 .tile { position: relative; border: 0; padding: 0; background: var(--sheet); cursor: pointer; height: 66px; display: grid; place-items: center; overflow: hidden; }
 .tile[aria-pressed=true] { background: #f6d3d6; }
 .tile[aria-pressed=true] .pic { opacity: .35; }
-.tile[aria-pressed=true]::after { content: "not this"; position: absolute; inset: auto 0 2px; font-size: .78rem; font-weight: 700; color: var(--red); text-align: center; }
+.tile[aria-pressed=true]::after { content: var(--not-this); position: absolute; inset: auto 0 2px; font-size: .78rem; font-weight: 700; color: var(--red); text-align: center; }
 .tile:focus-visible { outline-offset: -3px; }
 .pic { display: block; background-repeat: no-repeat; }
 .answer { position: sticky; top: 1rem; display: grid; gap: .9rem; }
