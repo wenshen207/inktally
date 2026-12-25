@@ -8,6 +8,9 @@ const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isText = (col) => col.kind === 'word' || col.kind === 'count';
 const which = (cols, test) => cols.map((_, c) => c).filter((c) => test(cols[c]));
 const isMark = (col) => col.kind === 'mark', isNum = (col) => col.kind === 'number';
+const asIs = (text) => text;
+// Formulas need quotes round a tab name unless it is one plain word.
+const tabRef = (name) => (/^[A-Za-z]+$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
 const head = (v) => ({ v, s: STYLE.head });
 const amount = (x) => (x.v && isNumber(x.v) ? Number(x.v) : 0);
 
@@ -37,14 +40,16 @@ function countRow(tab, cols, rows, r, codes) {
 }
 
 /** A last row that adds up everything above it, from column `lead` on. */
-function footer(out, lead) {
-  const foot = Array.from({ length: lead }, (_, i) => (i === 0 ? { v: 'All', s: STYLE.total } : ''));
+function footer(out, lead, t) {
+  const foot = Array.from({ length: lead }, (_, i) => (i === 0 ? { v: t('All'), s: STYLE.total } : ''));
   for (let c = lead; c < out[0].length; c++) foot.push({ f: `SUM(${colName(c)}2:${colName(c)}${out.length})`, v: out.slice(1).reduce((s, row) => s + row[c].v, 0), s: STYLE.total });
   return foot;
 }
 
-const width = (cols, rows, c) => Math.min(40, Math.max(5, 2 + Math.max(cols[c].name.length, ...rows.map((r) => (r[c].v ?? '').length))));
-const codeWidths = (codes) => [...codes.map((k) => Math.max(7, k.length + 2)), 8];
+// Chinese, Japanese and Korean letters take up two places.
+const span = (s) => s.length + (s.match(/[\u2e80-\uffef]/g)?.length ?? 0);
+const width = (cols, rows, c) => Math.min(40, Math.max(5, 2 + Math.max(span(cols[c].name), ...rows.map((r) => span(r[c].v ?? '')))));
+const codeWidths = (codes) => [...codes.map((k) => Math.max(7, span(k) + 2)), 8];
 
 function tableSheet(name, cols, rows) {
   const table = [cols.map((c) => head(c.name))];
@@ -57,26 +62,26 @@ function tableSheet(name, cols, rows) {
  * The Excel sheets for one table.
  * cols: [{ name, kind: 'mark'|'number'|'word'|'count' }]
  * rows: [[{ v: string|null, check: boolean }]]   v null = not read yet
+ * t: translates the headings and tab names
  */
-export function report(cols, rows) {
-  const sheets = [tableSheet('Table', cols, rows)];
+export function report(cols, rows, t = asIs) {
+  const main = t('Table'), tab = tabRef(main);
+  const sheets = [tableSheet(main, cols, rows)];
   if (cols.some(isMark)) {
     const words = which(cols, isText), codes = codesIn([{ cols, rows }]);
-    const out = [[...words.map((c) => head(cols[c].name)), ...codes.map(head), head('Empty')]];
-    rows.forEach((row, r) => out.push([...words.map((c) => num(row[c].v ?? '')), ...countRow('Table', cols, rows, r, codes)]));
-    out.push(footer(out, words.length));
-    sheets.push({ name: 'Totals', rows: out, widths: [...words.map((c) => width(cols, rows, c)), ...codeWidths(codes)], freeze: [1, words.length] });
+    const out = [[...words.map((c) => head(cols[c].name)), ...codes.map(head), head(t('Empty'))]];
+    rows.forEach((row, r) => out.push([...words.map((c) => num(row[c].v ?? '')), ...countRow(tab, cols, rows, r, codes)]));
+    out.push(footer(out, words.length, t));
+    sheets.push({ id: 'rows', name: t('Totals'), rows: out, widths: [...words.map((c) => width(cols, rows, c)), ...codeWidths(codes)], freeze: [1, words.length] });
   }
   const nums = which(cols, isNum);
   if (nums.length) {
-    const out = [[head('Column'), head('Total')]];
-    for (const c of nums) out.push([cols[c].name, { f: `SUM(Table!${colName(c)}2:${colName(c)}${rows.length + 1})`, v: rows.reduce((s, r) => s + amount(r[c]), 0) }]);
-    sheets.push({ name: 'Column totals', rows: out, widths: [18, 12], freeze: [1, 0] });
+    const out = [[head(t('Column')), head(t('Total'))]];
+    for (const c of nums) out.push([cols[c].name, { f: `SUM(${tab}!${colName(c)}2:${colName(c)}${rows.length + 1})`, v: rows.reduce((s, r) => s + amount(r[c]), 0) }]);
+    sheets.push({ id: 'columns', name: t('Column totals'), rows: out, widths: [18, 12], freeze: [1, 0] });
   }
   return sheets;
 }
-
-export const OVERALL = { rows: 'Totals', sheets: 'Totals by sheet', columns: 'Column totals' };
 
 /** Gives columns that share a name one key, so "Qty" lines up across sheets. A second "Qty" on one sheet stays apart. */
 function keyed(cols, test) {
@@ -97,47 +102,48 @@ function lineUp(lists) {
  * The Excel sheets for several tables in one file: each table on its own tab, then totals across all of them.
  * tables: [{ name, cols, rows }]
  */
-export function combine(tables) {
-  const names = tabNames(tables.map((t) => t.name), Object.values(OVERALL));
-  const all = tables.map((t, i) => ({ ...t, name: names[i], tab: `'${names[i].replace(/'/g, "''")}'` }));
-  const sheets = all.map((t) => tableSheet(t.name, t.cols, t.rows));
-  const nameWidth = Math.max(8, ...names.map((n) => n.length + 2));
+export function combine(tables, t = asIs) {
+  const [rowsTab, sheetsTab, columnsTab] = tabNames([t('Totals'), t('Totals by sheet'), t('Column totals')]);
+  const names = tabNames(tables.map((x) => x.name), [rowsTab, sheetsTab, columnsTab]);
+  const all = tables.map((x, i) => ({ ...x, name: names[i], tab: `'${names[i].replace(/'/g, "''")}'` }));
+  const sheets = all.map((x) => tableSheet(x.name, x.cols, x.rows));
+  const nameWidth = Math.max(8, ...names.map((n) => span(n) + 2));
 
-  const marked = all.filter((t) => t.cols.some(isMark));
+  const marked = all.filter((x) => x.cols.some(isMark));
   if (marked.length) {
     const codes = codesIn(marked);
-    const words = marked.map((t) => keyed(t.cols, isText)), labels = lineUp(words), lead = 1 + labels.length;
-    const out = [[head('Sheet'), ...labels.map(([, name]) => head(name)), ...codes.map(head), head('Empty')]];
-    const by = [[head('Sheet'), ...codes.map(head), head('Empty')]];
-    marked.forEach((t, i) => {
+    const words = marked.map((x) => keyed(x.cols, isText)), labels = lineUp(words), lead = 1 + labels.length;
+    const out = [[head(t('Sheet')), ...labels.map(([, name]) => head(name)), ...codes.map(head), head(t('Empty'))]];
+    const by = [[head(t('Sheet')), ...codes.map(head), head(t('Empty'))]];
+    marked.forEach((x, i) => {
       const first = out.length;
-      t.rows.forEach((row, r) => out.push([t.name,
+      x.rows.forEach((row, r) => out.push([x.name,
         ...labels.map(([key]) => { const w = words[i].find((x) => x.key === key); return w ? num(row[w.c].v ?? '') : ''; }),
-        ...countRow(t.tab, t.cols, t.rows, r, codes)]));
-      by.push([t.name, ...by[0].slice(1).map((_, j) => {
+        ...countRow(x.tab, x.cols, x.rows, r, codes)]));
+      by.push([x.name, ...by[0].slice(1).map((_, j) => {
         const L = colName(lead + j);
-        return { f: `SUM(${OVERALL.rows}!${L}${first + 1}:${L}${out.length})`, v: out.slice(first).reduce((s, row) => s + row[lead + j].v, 0) };
+        return { f: `SUM(${tabRef(rowsTab)}!${L}${first + 1}:${L}${out.length})`, v: out.slice(first).reduce((s, row) => s + row[lead + j].v, 0) };
       })]);
     });
-    out.push(footer(out, lead));
-    by.push(footer(by, 1));
-    const labelWidth = ([key, name]) => Math.max(name.length + 2, ...marked.map((t, i) => { const w = words[i].find((x) => x.key === key); return w ? width(t.cols, t.rows, w.c) : 5; }));
-    sheets.push({ name: OVERALL.rows, rows: out, widths: [nameWidth, ...labels.map(labelWidth), ...codeWidths(codes)], freeze: [1, lead] });
-    sheets.push({ name: OVERALL.sheets, rows: by, widths: [nameWidth, ...codeWidths(codes)], freeze: [1, 1] });
+    out.push(footer(out, lead, t));
+    by.push(footer(by, 1, t));
+    const labelWidth = ([key, name]) => Math.max(span(name) + 2, ...marked.map((x, i) => { const w = words[i].find((x) => x.key === key); return w ? width(x.cols, x.rows, w.c) : 5; }));
+    sheets.push({ id: 'rows', name: rowsTab, rows: out, widths: [nameWidth, ...labels.map(labelWidth), ...codeWidths(codes)], freeze: [1, lead] });
+    sheets.push({ id: 'sheets', name: sheetsTab, rows: by, widths: [nameWidth, ...codeWidths(codes)], freeze: [1, 1] });
   }
 
-  const counted = all.filter((t) => t.cols.some(isNum));
+  const counted = all.filter((x) => x.cols.some(isNum));
   if (counted.length) {
-    const nums = counted.map((t) => keyed(t.cols, isNum));
-    const out = [[head('Column'), ...counted.map((t) => head(t.name)), head('All')]];
+    const nums = counted.map((x) => keyed(x.cols, isNum));
+    const out = [[head(t('Column')), ...counted.map((x) => head(x.name)), head(t('All'))]];
     for (const [key, name] of lineUp(nums)) {
-      const row = counted.map((t, i) => {
-        const x = nums[i].find((n) => n.key === key);
-        return x ? { f: `SUM(${t.tab}!${colName(x.c)}2:${colName(x.c)}${t.rows.length + 1})`, v: t.rows.reduce((s, r) => s + amount(r[x.c]), 0) } : '';
+      const row = counted.map((x, i) => {
+        const at = nums[i].find((n) => n.key === key);
+        return at ? { f: `SUM(${x.tab}!${colName(at.c)}2:${colName(at.c)}${x.rows.length + 1})`, v: x.rows.reduce((s, r) => s + amount(r[at.c]), 0) } : '';
       });
       out.push([name, ...row, { f: `SUM(B${out.length + 1}:${colName(counted.length)}${out.length + 1})`, v: row.reduce((s, x) => s + (x.v ?? 0), 0), s: STYLE.total }]);
     }
-    sheets.push({ name: OVERALL.columns, rows: out, widths: [18, ...counted.map((t) => Math.max(12, t.name.length + 2)), 12], freeze: [1, 1] });
+    sheets.push({ id: 'columns', name: columnsTab, rows: out, widths: [18, ...counted.map((x) => Math.max(12, span(x.name) + 2)), 12], freeze: [1, 1] });
   }
   return sheets;
 }
