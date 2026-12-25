@@ -23,8 +23,20 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions: { pages: write, id-token: write }
+    permissions: { contents: read, pages: write, id-token: write }
     environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
+      # Two merges close together can finish in either order. Only the newest may go online.
+      - id: newest
+        shell: bash
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not published: $GITHUB_REF_NAME has moved on to ${head:0:7}, which publishes itself."
+          fi
       - id: d
+        if: steps.newest.outputs.yes == 'true'
         uses: actions/deploy-pages@v4
