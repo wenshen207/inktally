@@ -18,6 +18,7 @@
     <li data-step="marks"><button type="button">Marks</button></li>
     <li data-step="table"><button type="button">Table</button></li>
   </ol>
+  <button type="button" class="btn quiet small" id="saveWork" hidden>Save progress</button>
 </header>
 <nav class="book" id="book" aria-label="Sheets in this Excel file" hidden></nav>
 
@@ -32,7 +33,8 @@
           <input type="file" id="file" accept="image/*,application/pdf" multiple>
           <span class="dropnote">or drop them here</span>
         </div>
-        <p><button type="button" class="link" id="sample">Try it with a sample sheet</button></p>
+        <p class="ways"><button type="button" class="link" id="sample">Try it with a sample sheet</button>
+          <label class="link" for="saved">Open saved work<input type="file" id="saved"></label></p>
         <p class="private">Your sheet stays on this device. This page cannot send data anywhere, and it works with the internet off.</p>
       </div>
       <div class="demo" aria-hidden="true">
@@ -128,7 +130,7 @@
         <button type="button" class="btn" id="nextPage" hidden></button>
         <button type="button" class="btn quiet" id="nextSame">Add a sheet, same handwriting</button>
         <button type="button" class="btn quiet" id="nextNew">Add a sheet, different handwriting</button>
-        <p>Everything is forgotten when you close this page.</p>
+        <p>Everything is forgotten when you close this page. To carry on another day, press <b>Save progress</b> at the top.</p>
         <button type="button" class="link" id="removeSheet" hidden>Remove this sheet</button>
         <button type="button" class="link" id="clear"></button>
       </div>

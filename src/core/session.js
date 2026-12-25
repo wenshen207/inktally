@@ -92,7 +92,7 @@ export class Session {
     for (const u of done) u.label = label;
     for (const u of out) {
       (u.not ??= new Set()).add(label);
-      u.group = `${u.kind}-stray-${u.box.r}-${u.box.c}-${u.at}`;
+      u.group = alone(u);
       this.#resuggest(u);
     }
     for (const u of done) this.#suggest(u.f, label, u.kind);
@@ -113,6 +113,32 @@ export class Session {
     if (b.typed !== null) return b.typed;
     if (b.units.some((u) => u.label === null)) return null;
     return b.units.map((u) => u.label).join('');
+  }
+
+  /** Every answer so far, box by box, as plain data. Undo is not kept. */
+  answers() {
+    return this.boxes.map((b) => ({
+      typed: b.typed, ok: !!b.ok, value: this.value(b), units: b.units.map((u) => u.label),
+      ...(b.units.some((u) => u.not) && { not: b.units.map((u) => (u.not ? [...u.not] : null)) }),
+    }));
+  }
+
+  /** Puts back what answers() gave, on the same boxes. */
+  restore(answers) {
+    answers.forEach((a, i) => {
+      const b = this.boxes[i];
+      b.typed = a.typed; b.ok = a.ok;
+      if (a.units.length !== b.units.length) {
+        // A newer InkTally may cut a box up differently. Keep what it said.
+        b.typed ??= a.value;
+        return;
+      }
+      b.units.forEach((u, j) => {
+        u.label = a.units[j];
+        if (a.not?.[j]) { u.not = new Set(a.not[j]); u.group = alone(u); }
+      });
+    });
+    for (const u of this.units) if (u.label === null) this.#resuggest(u);
   }
 
   /** Boxes worth a second look: their mark looks more like a different answer. */
@@ -158,6 +184,9 @@ export class Session {
     return out;
   }
 }
+
+/** A stray is asked about by itself, not with the pile it came from. */
+const alone = (u) => `${u.kind}-stray-${u.box.r}-${u.box.c}-${u.at}`;
 
 function centre(units) {
   const m = new Float32Array(units[0].f.length);

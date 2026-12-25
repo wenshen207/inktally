@@ -5,6 +5,7 @@ import { Session } from './core/session.js';
 import { workbook, tabNames } from './core/xlsx.js';
 import { report, combine, csv, OVERALL } from './core/report.js';
 import { pagesFromPdf } from './core/pdf.js';
+import { encode, decode as decodeProgress, isProgress, ProgressError } from './core/progress.js';
 
 /* global SAMPLE, DEMO */
 const $ = (id) => document.getElementById(id);
@@ -27,7 +28,7 @@ let sheets = [];     // every sheet that will go into the Excel file, in order
 let cur = null;      // the one being worked on: { name, item, doc, turns, ...what stash() keeps }
 let photo = null;    // { data, w, h }
 let corners = null;
-let flat = null;     // { w, h, gray, url }
+let flat = null;     // { w, h, gray, jpeg, url }
 let lines = null;
 let kinds = [];
 let picked = new Set();
@@ -35,6 +36,7 @@ let boxes = [];      // every box kept, row by row
 let grid = [];       // grid[row][col] = box, only kept rows and columns
 let cols = [];       // [{ name, kind, c }]
 let session = null;
+let basis = null;    // { lines, top, end } as they were when the boxes were read
 let known = [];
 let pile = null;
 let strays = new Set();
@@ -81,15 +83,21 @@ addEventListener('beforeunload', (e) => { if (anyDirty()) e.preventDefault(); })
 
 // ---------- several sheets ----------
 
-const EMPTY = () => ({ corners: null, flat: null, lines: null, kinds: [], boxes: [], grid: [], cols: [], session: null, doubts: new Set(), dirty: false });
+const EMPTY = () => ({ corners: null, flat: null, lines: null, kinds: [], boxes: [], grid: [], cols: [], session: null, basis: null, doubts: null, dirty: false });
 function use(s) {
-  ({ corners, flat, lines, kinds, boxes, grid, cols, session, doubts, dirty } = s);
+  ({ corners, flat, lines, kinds, boxes, grid, cols, session, basis, dirty } = s);
+  doubts = s.doubts ?? new Set();
   picked = new Set(); skipped = []; pile = null; strays = new Set();
+}
+
+/** Writes the open sheet's work into `cur`. Doubts are only up to date while the table is showing. */
+function keep() {
+  if (cur) Object.assign(cur, { corners, flat, lines, kinds, boxes, grid, cols, session, basis, doubts: step === 'table' ? doubts : null, dirty, known, step, skipTop: $('skipTop').value, skipEnd: $('skipEnd').value });
 }
 
 /** Puts the current sheet aside with all its work, leaving nothing open. */
 function stash() {
-  if (cur) Object.assign(cur, { corners, flat, lines, kinds, boxes, grid, cols, session, doubts, dirty, known, step, skipTop: $('skipTop').value, skipEnd: $('skipEnd').value });
+  keep();
   cur = photo = null;
   use(EMPTY());
 }
@@ -129,6 +137,7 @@ const learned = () => (session ? [...known, ...session.examples()].slice(-3000) 
 /** The strip of sheets under the header, shown once there is more than one to choose from. */
 function drawBook() {
   const nav = $('book'), had = nav.contains(document.activeElement);
+  $('saveWork').hidden = !sheets.length;
   nav.hidden = !(sheets.length > 1 || (sheets.length && !cur));
   if (nav.hidden) { nav.replaceChildren(); return; }
   const tab = (s, i) => {
@@ -142,6 +151,48 @@ function drawBook() {
   if (!cur) add.setAttribute('aria-current', 'true');
   nav.replaceChildren(...sheets.map(tab), add);
   if (had) nav.querySelector('[aria-current]')?.focus();
+}
+
+// ---------- saving work to a file, and opening it again ----------
+
+$('saveWork').addEventListener('click', () => busy('Saving your work', async () => {
+  keep();
+  const file = await encode(sheets.map((s) => ({ ...s, read: s.session && { ...s.basis, cols: s.cols, answers: s.session.answers() } })), sheets.indexOf(cur));
+  save(file, file.type, 'inktally', 'inktally-progress');
+  dirty = false;
+  for (const s of sheets) s.dirty = false;
+  toast('Saved to your downloads. The file holds your photos and answers, so look after it like the paper sheets.');
+}));
+$('saved').addEventListener('change', (e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, true); });
+
+/** Adds the sheets in a saved file after any that are already here. */
+async function openWork(bytes) {
+  let work;
+  try { work = await decodeProgress(bytes); }
+  catch (e) { if (!(e instanceof ProgressError)) throw e; toast(e.message); return false; }
+  const names = tabNames([...sheets.map((s) => s.name), ...work.sheets.map((s) => s.name)]).slice(sheets.length);
+  const added = [];
+  for (const [i, s] of work.sheets.entries()) {
+    $('busyText').textContent = work.sheets.length > 1 ? `Opening sheet ${i + 1} of ${work.sheets.length}` : 'Opening your work';
+    await new Promise((r) => setTimeout(r));
+    const { read, ...rest } = s, sheet = { ...EMPTY(), ...rest, name: sheets.length ? names[i] : s.name };
+    if (s.flat) sheet.flat.url = URL.createObjectURL(s.flat.jpeg);
+    if (read) {
+      const { answers, cols: heads, ...from } = read;
+      Object.assign(sheet, { basis: from, ...cutBoxes(sheet.flat, from, heads) });
+      sheet.session = new Session(sheet.boxes, s.known);
+      sheet.session.restore(answers);
+    }
+    added.push(sheet);
+  }
+  const open = added[Math.max(0, work.now)];
+  try { await decode(open.item.blob); }  // before anything here is put aside
+  catch { toast('The photo in this saved work is damaged, so it could not be opened.'); return false; }
+  if (cur && !flat) discard(); else stash();
+  sheets.push(...added);
+  await show(open);
+  toast(added.length > 1 ? `${added.length} sheets opened. Carry on where you left off.` : 'Your work is open. Carry on where you left off.');
+  return true;
 }
 
 // ---------- photo ----------
@@ -166,13 +217,15 @@ addEventListener('paste', (e) => {
   if (f.length) openFiles(f);
 });
 
-function openFiles(files) {
+function openFiles(files, saved = false) {
   return busy('Opening the sheet', async () => {
     const items = [];  // one for each page or photo: { blob, name }
     let empty = 0;
     for (const file of files) {
       const bytes = await file.arrayBuffer();
-      if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
+      if (isProgress(new Uint8Array(bytes))) await openWork(new Uint8Array(bytes));
+      else if (saved) toast('This is not work saved by InkTally. Those files end in .inktally.');
+      else if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name ?? '')) {
         const pages = pagesFromPdf(new Uint8Array(bytes));
         if (!pages.length) empty++;
         items.push(...pages.map((p) => ({ blob: new Blob([p], { type: 'image/jpeg' }) })));
@@ -312,9 +365,10 @@ $('cornersOk').addEventListener('click', () => {
     if (flat) URL.revokeObjectURL(flat.url);
     const c = new OffscreenCanvas(f.w, f.h);
     c.getContext('2d').putImageData(new ImageData(f.data, f.w, f.h), 0, 0);
-    flat = { w: f.w, h: f.h, gray: toGray(f.data, f.w, f.h), url: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })) };
+    flat = { w: f.w, h: f.h, gray: toGray(f.data, f.w, f.h), jpeg: await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 }) };
+    flat.url = URL.createObjectURL(flat.jpeg);
     lines = findLines(flat.gray);
-    session = null; dirty = false;
+    session = basis = null; dirty = false;
     kinds = guessKinds();
     picked = new Set();
     $('skipTop').value = 1; $('skipEnd').value = 0;
@@ -439,31 +493,38 @@ $('strip').addEventListener('keydown', (e) => {
   drawStrip(); $('strip').children[i].focus();
 });
 
+/** Cuts out every box that is kept. from: { lines, top, end }. heads: [{ name, kind, c }] */
+function cutBoxes(flat, { lines, top, end }, heads) {
+  const pts = crossings(lines, flat.w, flat.h), boxes = [], grid = [];
+  const cols = heads.map((h) => ({ ...h, head: top ? boxRect(pts, top - 1, h.c) : null }));
+  for (let r = top; r < lines.rows.length - 1 - end; r++) {
+    grid.push(cols.map(({ kind, c }) => {
+      const b = { r, c, kind, ...readBox(flat.gray, pts, r, c, kind === 'number' ? 'number' : 'mark') };
+      b.rect = boxRect(pts, r, c);
+      if (kind === 'word' || kind === 'count') b.pieces = [];
+      boxes.push(b);
+      return b;
+    }));
+  }
+  return { cols, boxes, grid };
+}
+
 $('linesOk').addEventListener('click', () => {
   if (!kinds.some((k) => k !== 'skip')) { toast('Every column is set to "Leave out". Choose at least one to keep.'); return; }
   busy('Reading the marks', () => {
     const before = session ? { ex: session.examples(), typed: new Map(boxes.filter((b) => b.typed !== null).map((b) => [`${b.r},${b.c}`, b.typed])), names: new Map(cols.map((c) => [c.c, c.name])) } : null;
-    const pts = crossings(lines, flat.w, flat.h);
     const nr = lines.rows.length - 1;
     const top = clamp(+$('skipTop').value || 0, 0, nr), end = clamp(+$('skipEnd').value || 0, 0, nr - top);
     if (top + end >= nr) { toast('All the rows are left out. Lower the numbers under "Rows to leave out".'); return; }
     const keep = kinds.map((k, c) => ({ kind: k, c })).filter((k) => k.kind !== 'skip');
     let n = 0;
     const main = keep.filter((k) => k.kind === 'mark' || k.kind === 'number').length;
-    cols = keep.map(({ kind, c }) => {
+    const heads = keep.map(({ kind, c }) => {
       const name = kind === 'count' ? 'No' : kind === 'word' ? (keep.filter((k) => k.kind === 'word').length === 1 ? 'Name' : `Words ${c + 1}`) : main >= 28 && main <= 31 ? String(++n) : `Column ${++n}`;
-      return { kind, c, name: before?.names.get(c) ?? name, head: top ? boxRect(pts, top - 1, c) : null };
+      return { kind, c, name: before?.names.get(c) ?? name };
     });
-    boxes = []; grid = [];
-    for (let r = top; r < nr - end; r++) {
-      grid.push(cols.map(({ kind, c }) => {
-        const b = { r, c, kind, ...readBox(flat.gray, pts, r, c, kind === 'number' ? 'number' : 'mark') };
-        b.rect = boxRect(pts, r, c);
-        if (kind === 'word' || kind === 'count') b.pieces = [];
-        boxes.push(b);
-        return b;
-      }));
-    }
+    basis = { lines: structuredClone(lines), top, end };  // the lines may be changed later without reading again
+    ({ cols, boxes, grid } = cutBoxes(flat, basis, heads));
     session = new Session(boxes, [...known, ...(before?.ex ?? [])]);
     grid.forEach((row, i) => row.forEach((b) => {
       if (b.kind === 'word') b.typed = '';
@@ -685,7 +746,7 @@ const tidy = () => grid.map((row) => row.map((b) => ({ v: value(b), check: unsur
 /** Every sheet whose marks have been read, ready for Excel. */
 const finished = () => sheets.filter((s) => (s === cur ? session : s.session)).map((s) => (s === cur ? { name: s.name, cols, rows: tidy() } : {
   name: s.name, cols: s.cols,
-  rows: s.grid.map((row) => row.map((b) => { const v = s.session.value(b); return { v, check: (v === null || s.doubts.has(b)) && !b.ok }; })),
+  rows: s.grid.map((row) => row.map((b) => { const v = s.session.value(b); return { v, check: (v === null || s.doubts?.has(b)) && !b.ok }; })),
 }));
 $('sheetName').addEventListener('input', () => { cur.name = $('sheetName').value; dirty = true; drawBook(); summary(); });
 function summary() {
@@ -716,16 +777,16 @@ function summary() {
   );
 }
 
-function save(data, type, ext) {
+function save(data, type, ext, name = 'inktally') {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
-  const a = el('a', { href: url, download: `inktally-${day}.${ext}` });
+  const a = el('a', { href: url, download: `${name}-${day}.${ext}` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 $('saveXlsx').addEventListener('click', () => busy('Making the Excel file', () => {
   // A sheet left halfway has not had its last check for odd ones out.
-  for (const s of sheets) if (s !== cur && s.session && s.step !== 'table') s.doubts = s.session.doubts();
+  for (const s of sheets) if (s !== cur && s.session) s.doubts ??= s.session.doubts();
   const tables = finished(), missing = sheets.length - tables.length;
   save(workbook(tables.length > 1 ? combine(tables) : report(cols, tidy())), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx');
   dirty = false;

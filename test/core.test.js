@@ -10,6 +10,7 @@ import { Session } from '../src/core/session.js';
 import { workbook, colName, isNumber, tabNames } from '../src/core/xlsx.js';
 import { report, combine, csv } from '../src/core/report.js';
 import { pagesFromPdf } from '../src/core/pdf.js';
+import { encode, decode, isProgress, ProgressError } from '../src/core/progress.js';
 
 const file = (p) => new URL(p, import.meta.url);
 function read(name, kind, from) {
@@ -60,6 +61,56 @@ test('answers from one sheet become suggestions on the next', () => {
   for (let p; (p = first.nextPile());) first.label(p, want(p.units[0].box));
   const next = new Session(read('attendance', 'mark', 2).boxes, first.examples());
   assert.equal(next.nextPile().hint, '/');
+});
+
+test('answers can be put back on the same boxes', () => {
+  const { boxes, want } = read('attendance', 'mark', 2);
+  const a = new Session(boxes);
+  for (let i = 0; i < 3; i++) { const p = a.nextPile(); a.label(p, want(p.units[0].box), p.units.slice(0, 2)); }
+  boxes[5].typed = 'typed'; boxes[5].ok = true;
+  const saved = JSON.parse(JSON.stringify(a.answers()));
+  const again = () => new Session(read('attendance', 'mark', 2).boxes);
+  const b = again();
+  b.restore(saved);
+  assert.deepEqual(b.answers(), saved);
+  const pile = (s) => { const p = s.nextPile(); return [p.hint, p.units.map((u) => [u.box.r, u.box.c, u.at])]; };
+  assert.deepEqual(pile(b), pile(a), 'the same question comes next');
+  // If a box is cut up differently one day, its answer still stands.
+  const i = saved.findIndex((x) => x.units.length === 1 && x.value);
+  saved[i].units = ['x', 'y'];
+  const c = again();
+  c.restore(saved);
+  assert.equal(c.value(c.boxes[i]), saved[i].value);
+});
+
+test('saved work opens again, and a bad file is refused', async () => {
+  const line = (v) => Array(KNOTS).fill(v);
+  const lines = { rows: [line(0), line(10.123456789), line(20)], cols: [line(0), line(15), line(30)] };
+  const pages = [1, 2].map((n) => ({ name: `Page ${n}`, blob: new Blob([new Uint8Array([n, n])]) }));
+  const k = { kind: 'mark', label: 'MC', f: Float32Array.from({ length: 355 }, (_, i) => i / 7) };
+  const base = { doc: pages, turns: 1, corners: [[0, 0], [1.5, 0], [1, 1], [0, 1]], skipTop: '1', skipEnd: '0', step: 'marks', known: [k] };
+  const first = { ...base, name: '陈 "A"', item: pages[0], kinds: ['word', 'mark'], lines,
+    flat: { w: 30, h: 20, gray: { data: Uint8Array.from({ length: 600 }, (_, i) => i % 251), w: 30, h: 20 }, jpeg: new Blob(['jpg']) },
+    read: { lines, top: 1, end: 0, cols: [{ name: 'Name', kind: 'word', c: 0 }, { name: '1', kind: 'mark', c: 1 }], answers: [{ typed: '', ok: false, value: '', units: [] }, { typed: null, ok: false, value: null, units: [null], not: [['x']] }] } };
+  const second = { ...base, name: 'B', item: pages[1], kinds: [], lines: null, flat: null, read: null, step: 'photo' };
+  const bytes = async (s, now = 0) => new Uint8Array(await (await encode(s, now)).arrayBuffer());
+  const file = await bytes([first, second], 1);
+  assert.ok(isProgress(file));
+  const { sheets: [a, b], now } = await decode(file);
+  assert.equal(now, 1);
+  assert.deepEqual([a.name, a.kinds, a.lines, a.read, a.corners, a.turns], [first.name, first.kinds, lines, first.read, first.corners, 1]);
+  assert.deepEqual(a.flat.gray, first.flat.gray);
+  assert.deepEqual(a.known, [k]);
+  assert.ok(a.doc === b.doc && a.item === a.doc[0] && b.item === a.doc[1] && a.known[0] === b.known[0], 'shared things stay shared');
+  assert.deepEqual([...new Uint8Array(await b.item.blob.arrayBuffer())], [2, 2]);
+
+  const warn = console.warn; console.warn = () => {};
+  const flipped = file.slice(); flipped[file.length >> 1] ^= 255;
+  for (const bad of [file.slice(0, -20), flipped, new Uint8Array([1, 2, 3]), new Uint8Array()]) await assert.rejects(decode(bad), ProgressError);
+  for (const wrong of [{ kinds: ['word', 'evil'] }, { corners: [[0, 0]] }, { read: { ...first.read, answers: [] } }, { read: { ...first.read, top: 9 } }, { flat: { ...first.flat, w: 31 } }]) await assert.rejects(bytes([{ ...first, ...wrong }]).then(decode), ProgressError);
+  console.warn = warn;
+  const newer = file.slice(); newer['InkTally progress '.length] = 57;
+  await assert.rejects(decode(newer), /newer InkTally/);
 });
 
 test('groups by likeness', () => {
