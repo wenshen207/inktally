@@ -25,13 +25,15 @@ The Excel file has the table, plus totals written as live formulas, so they upda
 
 **Several sheets, one file.** Add more sheets, or open each page of a scanned PDF, and switch between them using the strip at the top. Give each a name, such as the site or the month. The Excel file then has a tab for each sheet, plus totals across all of them.
 
+**Stop and carry on later.** Press **Save progress** to get an `.inktally` file, and **Open saved work** to pick up where you left off, on any computer. The file holds your photos, names and answers and is not locked with a password, so look after it like the paper sheets.
+
 ![The finished table, with each answer under its handwriting](docs/table.png)
 
 ## Why it is different
 
 - **It does not guess what your codes mean.** There is no trained reading model. It only compares marks on your sheet with each other, so it works for any code, symbol or script.
 - **You see the evidence.** Every value stays next to the ink it came from.
-- **Your sheet stays with you.** The page carries a browser rule (`connect-src 'none'`) that blocks it from sending data anywhere. Nothing is saved after you close it.
+- **Your sheet stays with you.** The page carries a browser rule (`connect-src 'none'`) that blocks it from sending data anywhere. Nothing is kept after you close it, unless you save a file yourself.
 
 ## What it cannot do yet
 
@@ -71,6 +73,7 @@ There are no runtime libraries. The parts worth knowing:
 | `src/core/features.js` | Describes the shape of a mark |
 | `src/core/cluster.js`, `session.js` | Makes the piles, suggestions and yellow warnings |
 | `src/core/xlsx.js`, `report.js` | Writes the Excel file |
+| `src/core/progress.js` | Saves work to a file and opens it again |
 | `src/app.js` | The screens |
 
 `scripts/make_samples.py` draws test sheets and `npm run bench` scores them.
